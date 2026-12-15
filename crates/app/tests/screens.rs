@@ -21,7 +21,7 @@ use gpui_component::theme::{ActiveTheme as _, Theme, ThemeMode};
 use image::{Rgba, RgbaImage};
 use j4m_app::app::init;
 use j4m_app::assets::AppAssets;
-use j4m_app::views::attach_picker::{ATTACH_ACTIONS, ATTACH_PREFIX};
+use j4m_app::views::attach_picker::AttachControls;
 use j4m_app::views::create_fields::{LIST_ACTIONS as CREATE_ACTIONS, LIST_PREFIX as CREATE_PREFIX};
 use j4m_app::views::description::palette;
 use j4m_app::views::issue_properties::{LIST_ACTIONS as PROPERTY_ACTIONS, LIST_PREFIX};
@@ -40,14 +40,14 @@ use j4m_core::snapshot::{
 use j4m_core::{CoreHandle, Intent, Snapshot, copy};
 use jira_api::JiraError;
 use jira_api::local_jira::{Call, FakeJira, Held, descriptions, status_400};
-use jira_api::scenario::{self, AttachProject, NavigationKeys};
+use jira_api::scenario::{self, NavigationKeys};
 use jira_api::scenario::{add_issue, set_boards, set_status};
 use jira_api::world::{MANAGER_ID, ScreenKind};
 use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 227] = [
+const STATES: [&str; 228] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -160,13 +160,14 @@ const STATES: [&str; 227] = [
     "epic-covering-assignee",
     "epic-add-existing-populated",
     "epic-add-existing-empty",
-    "attach-picker-groups",
-    "attach-picker-filtered",
-    "attach-picker-no-match",
+    "attach-picker-cut-off",
+    "attach-picker-loading-more",
+    "attach-picker-page-failed",
+    "attach-picker-whole",
+    "attach-picker-restarting",
     "attach-picker-none-open",
     "attach-picker-loading",
     "attach-picker-failed",
-    "attach-picker-capped",
     "epic-child-saving",
     "attach-refused-toast",
     "epic-child-remove-hovered",
@@ -927,16 +928,6 @@ fn edited_epic(state: &str) -> Option<&'static str> {
         .map(|(_, summary)| *summary)
 }
 
-fn leave_one_loose_issue(fake: &FakeJira, case: &AttachProject) {
-    let [_, story, task] = &case.loose;
-    let closed = [story, task, &case.unknown_category, &case.missing_category];
-    fake.with_world(|world| {
-        for key in closed {
-            "Done".clone_into(&mut world.issue_mut(key).unwrap().status);
-        }
-    });
-}
-
 fn epic_world(fake: &FakeJira, state: &str) {
     match state {
         "epic-screen-stop" => {
@@ -947,12 +938,12 @@ fn epic_world(fake: &FakeJira, state: &str) {
             scenario::removal_records(fake);
         }
         attach if attaches(attach) => {
-            let records = scenario::attach_records(fake);
-            if attach == "attach-picker-groups" {
-                leave_one_loose_issue(fake, &records.case);
+            let _ = scenario::attach_records(fake);
+            if is_paged_candidates(attach) {
+                scenario::apply(fake, "large-candidates=CASE:Claims intake:2812").unwrap();
             }
-            if attach == "attach-picker-capped" {
-                scenario::with_loose_tasks(fake, "CASE", 1200);
+            if attach == "attach-picker-page-failed" {
+                scenario::apply(fake, "candidates-page-fail=CASE:12").unwrap();
             }
         }
         edit if edited_epic(edit).is_some() => {
@@ -1036,7 +1027,7 @@ fn children_read(snapshot: &Snapshot, key: &str) -> bool {
 fn candidates_read(snapshot: &Snapshot, key: &str) -> bool {
     epic_parts(snapshot, key)
         .and_then(|parts| parts.picker.as_ref())
-        .is_some_and(|picker| !picker.loading)
+        .is_some_and(|picker| picker.count != copy::LOADING)
 }
 
 fn create_epic(rig: &support::Rig, state: &str) -> Option<Held> {
@@ -1321,12 +1312,14 @@ fn move_pointer(
     dispatch(cx, window, pressed_move(position, None));
 }
 
-fn searched(state: &str) -> Option<&'static str> {
-    match state {
-        "attach-picker-filtered" => Some("login"),
-        "attach-picker-no-match" => Some("payroll"),
-        _ => None,
-    }
+fn is_paged_candidates(state: &str) -> bool {
+    matches!(
+        state,
+        "attach-picker-cut-off"
+            | "attach-picker-loading-more"
+            | "attach-picker-page-failed"
+            | "attach-picker-restarting"
+    )
 }
 
 fn add_existing(rig: &support::Rig, state: &str) -> Option<Held> {
@@ -1348,6 +1341,9 @@ fn add_existing(rig: &support::Rig, state: &str) -> Option<Held> {
     if loading.is_none() {
         rig.quiet_until(|snapshot| candidates_read(snapshot, &key));
     }
+    if let Some(held) = paged_candidates(rig, state) {
+        return Some(held);
+    }
     let saving = (state == "epic-child-saving").then(|| rig.hold(Call::EditIssue));
     if state == "attach-refused-toast" {
         rig.jira.refuse_next(Call::EditIssue, 403);
@@ -1362,22 +1358,25 @@ fn add_existing(rig: &support::Rig, state: &str) -> Option<Held> {
     loading.or(saving)
 }
 
-fn show_search(
-    cx: &mut HeadlessAppContext,
-    window: gpui::AnyWindowHandle,
-    shell: &gpui::Entity<Shell>,
-    rig: &support::Rig,
-    text: &'static str,
-) {
-    cx.update_window(window, |_, window, app| {
-        let input = shell.read(app).attach_search().clone();
-        input.update(app, |input, cx| input.set_value(text, window, cx));
-    })
-    .unwrap();
-    rig.handle.send(Intent::SetAttachSearch {
-        text: text.to_owned(),
-    });
-    rig.quiet();
+fn paged_candidates(rig: &support::Rig, state: &str) -> Option<Held> {
+    let list = j4m_core::snapshot::ListId::AddExisting;
+    match state {
+        "attach-picker-loading-more" => {
+            let held = rig.hold(Call::SearchCandidates);
+            rig.handle.send(Intent::LoadMore { list });
+            Some(held)
+        }
+        "attach-picker-page-failed" => {
+            press_end(rig, list);
+            None
+        }
+        "attach-picker-restarting" => {
+            let held = rig.hold(Call::SearchCandidates);
+            rig.handle.send(Intent::Refresh);
+            Some(held)
+        }
+        _ => None,
+    }
 }
 
 fn show_epics(rig: &support::Rig, state: &str) -> Option<Held> {
@@ -2412,10 +2411,6 @@ fn capture_then<T>(
         draw(&mut cx, window.into());
         show_summary(&mut cx, window.into(), &shell, text);
     }
-    if let Some(text) = searched(state) {
-        draw(&mut cx, window.into());
-        show_search(&mut cx, window.into(), &shell, &rig, text);
-    }
     if scrolls_to_the_end(state) {
         scroll_to_end(&mut cx, window.into(), &shell, state);
     }
@@ -2622,6 +2617,47 @@ fn the_other_pickers_draw_their_loading_row_as_a_plain_status_line() {
     }
 }
 
+struct Candidates {
+    view: j4m_core::snapshot::CandidatesView,
+    controls: AttachControls,
+    handle: Rc<CoreHandle>,
+}
+
+impl Render for Candidates {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        j4m_app::views::attach_picker::render(&self.view, &self.controls, &self.handle, cx)
+    }
+}
+
+fn capture_candidates(
+    rig: &support::Rig,
+    view: &j4m_core::snapshot::CandidatesView,
+    assets: Arc<dyn AssetSource>,
+    theme: ThemeMode,
+) -> RgbaImage {
+    let mut cx = HeadlessAppContext::with_platform(text_system(), assets, || {
+        gpui_platform::current_headless_renderer()
+    });
+    cx.allow_parking();
+    cx.update(init);
+    cx.update(|app| {
+        Theme::change(theme, None, app);
+    });
+    let view = view.clone();
+    let handle = Rc::clone(&rig.handle);
+    let window = cx
+        .open_window(size(px(480.), px(200.)), |window, app| {
+            let shown = app.new(|cx| Candidates {
+                view,
+                controls: AttachControls::new(&handle, cx),
+                handle,
+            });
+            app.new(|cx| Root::new(shown, window, cx))
+        })
+        .unwrap();
+    draw(&mut cx, window.into())
+}
+
 #[test]
 fn the_attach_picker_draws_a_spinner_in_its_loading_row() {
     let fake = FakeJira::mockup_world();
@@ -2629,25 +2665,23 @@ fn the_attach_picker_draws_a_spinner_in_its_loading_row() {
     let rig = Setup::new().jira(&fake).start();
     let held = reach(&rig, "attach-picker-loading");
     let parts = shown_main(&rig).pane.unwrap().epic_parts.unwrap();
-    let list = *parts.picker.unwrap();
+    let view = *parts.picker.unwrap();
     drop(held);
-    assert!(list.loading);
-    assert_eq!(list.loading_label, copy::LOADING_ISSUES);
+    assert_eq!(view.count, copy::LOADING);
 
     for (name, theme) in THEMES {
-        let picker = (ATTACH_PREFIX, &ATTACH_ACTIONS);
-        let drawn = capture_picker(&rig, &list, picker, Arc::new(AppAssets), theme);
-        let bare = capture_picker(&rig, &list, picker, Arc::new(()), theme);
+        let drawn = capture_candidates(&rig, &view, Arc::new(AppAssets), theme);
+        let bare = capture_candidates(&rig, &view, Arc::new(()), theme);
 
         assert!(drawn != bare, "no spinner in the {name} theme");
     }
 }
 
 #[test]
-fn the_picker_groups_screen_shows_both_headers_and_a_from_note() {
+fn the_cut_off_picker_keeps_its_count_beside_the_title_and_its_end_under_the_list() {
     let dispatcher = TestDispatcher::new(0);
     let mut cx = TestAppContext::build_with_text_system(dispatcher, None, text_system());
-    let state = "attach-picker-groups";
+    let state = "attach-picker-cut-off";
     let fake = FakeJira::mockup_world();
     epic_world(&fake, state);
     let rig = Setup::new().jira(&fake).start();
@@ -2658,24 +2692,23 @@ fn the_picker_groups_screen_shows_both_headers_and_a_from_note() {
     ui.settle();
     ui.settle();
 
+    let title = ui.bounds("epic-add-existing-title");
+    let count = ui.bounds("epic-add-existing-count");
+    let list = ui.bounds("epic-add-existing-options");
+    let end = ui.bounds("epic-add-existing-end");
+    let picker = ui.bounds("epic-add-existing-picker");
+    assert!(count.left() >= title.right(), "{count:?} {title:?}");
+    assert!(count.top() < title.bottom(), "{count:?} {title:?}");
+    assert!(end.top() >= list.bottom(), "{end:?} {list:?}");
+    assert!(list.size.height <= px(234.), "{list:?}");
+    assert!(picker.bottom() <= px(height), "{picker:?}");
     let from = ui
         .nodes()
         .into_iter()
         .find(|node| node.id.ends_with("-from"))
-        .unwrap()
-        .id;
-    let list = ui.bounds("epic-add-existing-options");
-    assert!(list.bottom() <= px(height), "{list:?}");
-    for id in [
-        "epic-add-existing-group-loose",
-        "epic-add-existing-group-elsewhere",
-        &from,
-    ] {
-        let found = ui.bounds(id);
-        assert!(
-            found.top() >= list.top() && found.bottom() <= list.bottom(),
-            "{id} at {found:?} is outside {list:?}"
-        );
+        .map(|node| ui.bounds(&node.id));
+    if let Some(from) = from {
+        assert!(from.size.width <= px(129.), "{from:?}");
     }
     drop(held);
     cx.quit();

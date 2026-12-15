@@ -27,6 +27,7 @@ large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], large-picks=
 where <group> is open, done, open-epics, done-epics or children, \
 large-epics=<project>:<open>:<done>, \
 large-section=<project>:<section>:<count>, section-page-fail=<project>:<section>:<page>, \
+large-candidates=<project>:<epic summary>:<count>, candidates-page-fail=<project>:<page>, \
 filter-read-fails=<board>, \
 large-epic=<project>:<summary>:<children>:<done in the first 1000>:<done in all>, \
 phantom-type=<project>:<type>, filter-failed=<project>:<type>, filter-limited=<project>:<type>, \
@@ -223,6 +224,54 @@ pub fn large_epics(fake: &FakeJira, key: &str, open: usize, done: usize) {
     });
 }
 
+#[must_use]
+pub fn key_of(fake: &FakeJira, summary: &str) -> String {
+    fake.with_world(|world| {
+        world
+            .issues
+            .iter()
+            .find(|issue| issue.summary == summary)
+            .map(|issue| issue.key.clone())
+    })
+    .unwrap_or_else(|| panic!("no issue {summary}"))
+}
+
+const AUDIT_TRAIL: &str = "Audit trail";
+
+pub fn large_candidates(fake: &FakeJira, key: &str, epic: &str, count: usize) {
+    fake.with_world(|world| {
+        world.remove_project_issues(key);
+        let initial = world.initial_status(key);
+        world.put_issue(key, "Epic", epic, initial, "Medium", -1);
+        let audit = world.put_issue(key, "Epic", AUDIT_TRAIL, initial, "Medium", -2);
+        for at in 0..count {
+            let kind = LARGE_TYPES[at % LARGE_TYPES.len()];
+            let text = format!("Candidate {}", at + 1);
+            let updated = -60 - at_seconds(at);
+            let child = world.put_issue(key, kind, &text, initial, "Medium", updated);
+            if (at + 1).is_multiple_of(3)
+                && let Some(issue) = world.issue_mut(&child)
+            {
+                issue.parent = Some(audit.clone());
+            }
+        }
+    });
+}
+
+fn candidates_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let text = required(name, arg)?;
+    let shape = format!("scenario {name} needs <project>:<epic summary>:<count>");
+    let (head, last) = text.rsplit_once(':').ok_or_else(|| shape.clone())?;
+    let (key, epic) = head.split_once(':').ok_or_else(|| shape.clone())?;
+    if epic.is_empty() {
+        return Err(shape);
+    }
+    let count = number(name, Some(last))?;
+    let key = project(fake, name, Some(key))?;
+    large_candidates(fake, key, epic, count);
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EpicShape {
     pub children: usize,
@@ -338,6 +387,9 @@ pub fn filter_unreadable(fake: &FakeJira, board: &str) -> Result<(), String> {
 }
 
 fn epics_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    if name == "large-candidates" {
+        return candidates_setting(fake, name, arg);
+    }
     if !name.starts_with("large-epic") {
         return section_setting(fake, name, arg);
     }
@@ -785,6 +837,7 @@ fn group_parts(name: &str) -> Option<(FakeGroup, &'static str)> {
                 "open-epics" => FakeGroup::OpenEpics,
                 "done-epics" => FakeGroup::DoneEpics,
                 "children" => FakeGroup::Children,
+                "candidates" if kind == "page-fail" => FakeGroup::Candidates,
                 _ => return None,
             };
             Some((group, kind))
@@ -824,6 +877,9 @@ fn group_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), S
         key,
         fake.with_world(|world| world.project(key).is_some()),
     )?;
+    if kind == "page-fail" && amount == 0 {
+        return Err(format!("scenario {name}: page 0 is not a page"));
+    }
     let fault = match kind {
         "page-fail" => ListFault::PageFails {
             group,
@@ -3150,8 +3206,8 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "lookup-delay" => lookup_delay(fake, name, arg)?,
         "large-project" => large_setting(fake, name, arg)?,
         "large-picks" => large_picks(fake, required(name, arg)?),
-        "large-epics" | "large-epic" | "large-section" | "section-page-fail"
-        | "filter-read-fails" => epics_setting(fake, name, arg)?,
+        "large-epics" | "large-epic" | "large-candidates" | "large-section"
+        | "section-page-fail" | "filter-read-fails" => epics_setting(fake, name, arg)?,
         "whole-project" => whole_project(fake, required(name, arg)?),
         group if is_group_setting(group) => group_setting(fake, name, arg)?,
         "phantom-type" | "filter-failed" | "filter-limited" | "empty-type" => {

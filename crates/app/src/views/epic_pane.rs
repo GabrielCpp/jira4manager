@@ -7,11 +7,11 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::snapshot::{
-    ChildRowView, ChildrenView, EpicParts, ListView, PaneBody, PaneView, ProgressView,
+    CandidatesView, ChildRowView, ChildrenView, EpicParts, ListId, PaneBody, PaneView, ProgressView,
 };
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::views::attach_picker::{ADD_ID, ATTACH_ACTIONS, ATTACH_PREFIX, AttachControls};
+use crate::views::attach_picker::{self, ADD_ID, AttachControls};
 use crate::views::child_row::{ChildRow, HEADING_ID};
 use crate::views::child_rows::{self, ChildRows};
 use crate::views::description::Reveal;
@@ -22,7 +22,7 @@ use crate::views::detail_pane::{
 use crate::views::list_states::loading;
 use crate::views::progress_bar::Look;
 use crate::views::undrawn;
-use crate::views::{PLUS_ICON, comment, list_end, option_list, progress_bar, send};
+use crate::views::{PLUS_ICON, comment, list_end, progress_bar, send};
 use crate::widget::{
     Btn, Row, button, focus_ring, focus_stop, note, region, region_of, ring_color,
 };
@@ -145,29 +145,22 @@ fn children_heading(
         .children(actions)
 }
 
-fn picker(list: &ListView, controls: &Controls, handle: &Rc<CoreHandle>, cx: &App) -> Div {
-    let attach = controls.attach;
-    let panel = option_list::panel(
-        list,
-        ATTACH_PREFIX,
-        &ATTACH_ACTIONS,
-        &attach.search.state,
-        &attach.scroll.handle,
-        handle,
-        cx,
-    )
-    .w_full();
+fn picker(view: &CandidatesView, controls: &Controls, handle: &Rc<CoreHandle>, cx: &App) -> Div {
     let boxed = div()
         .id("epic-add-existing-box")
         .w_full()
         .max_w(px(PICKER_MAX_WIDTH))
-        .child(panel);
-    controls.reveal.track(
-        option_list::search_id(ATTACH_PREFIX),
-        attach
-            .search
-            .leave_on_press_outside(boxed, send(handle, Intent::CloseAttachPicker)),
-    )
+        .child(attach_picker::render(view, controls.attach, handle, cx).w_full());
+    let mut shown = controls
+        .reveal
+        .track(attach_picker::PICKER_ID.to_owned(), boxed);
+    for id in [
+        attach_picker::OPTIONS_ID.to_owned(),
+        list_end::more_id(ListId::AddExisting),
+    ] {
+        shown = controls.reveal.track(id, shown);
+    }
+    shown
 }
 
 fn bar(view: &ProgressView, track_only: bool, cx: &App) -> Div {
@@ -261,7 +254,7 @@ fn children(
             parts
                 .picker
                 .as_deref()
-                .map(|list| picker(list, controls, handle, cx)),
+                .map(|view| picker(view, controls, handle, cx)),
         );
     match view {
         ChildrenView::Loading => {

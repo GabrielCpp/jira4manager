@@ -12,18 +12,19 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, Paste, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use j4m_core::commands::{self, CommandId};
+use j4m_core::snapshot::ListEnd;
 use j4m_core::snapshot::{
-    BacklogContent, BacklogView, BoardIntent, BoardPickerView, ContentControl, ContentView,
-    CreateView, EditorView, FilterBarView, IssuesView, Lead, ListView, MainView, MessageKind,
-    MoveMenuView, NewEpic, OpenedBy, Opens, PaletteContext, PaletteIntent, PaneBody, PaneView,
-    PeopleView, PickerView, Pill, PillList, PillView, ProjectsView, Screen, Tab, TitleControl,
-    ViewKind,
+    BacklogContent, BacklogView, BoardIntent, BoardPickerView, CandidatesView, ContentControl,
+    ContentView, CreateView, EditorView, FilterBarView, IssuesView, Lead, ListView, MainView,
+    MessageKind, MoveMenuView, NewEpic, OpenedBy, Opens, PaletteContext, PaletteIntent, PaneBody,
+    PaneView, PeopleView, PickerView, Pill, PillList, PillView, ProjectsView, Screen, Tab,
+    TitleControl, ViewKind,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, LineSource, Snapshot, copy};
 
 use crate::opener::Opener;
 use crate::views::assignee_picker;
-use crate::views::attach_picker::{self, ATTACH_ACTIONS, ATTACH_PREFIX, AttachControls};
+use crate::views::attach_picker::{self, AttachControls};
 use crate::views::backlog;
 use crate::views::backlog_menu;
 use crate::views::board_bar::BarControls;
@@ -163,7 +164,7 @@ impl Shell {
         subscriptions.push(Self::subscribe_title(&title, window, cx));
         let (properties, property_subscriptions) = PropertyControls::new(&handle, window, cx);
         subscriptions.extend(property_subscriptions);
-        let attach = AttachControls::new(&handle, &mut subscriptions, window, cx);
+        let attach = AttachControls::new(&handle, cx);
         let content_editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 20));
         subscriptions.push(Self::subscribe_content(&content_editor, window, cx));
         let focus = cx.focus_handle();
@@ -612,11 +613,6 @@ impl Shell {
     }
 
     #[must_use]
-    pub fn attach_search(&self) -> &Entity<InputState> {
-        &self.attach.search.state
-    }
-
-    #[must_use]
     pub fn content_editor(&self) -> &Entity<TextareaState> {
         &self.content_editor
     }
@@ -712,21 +708,16 @@ impl Shell {
     }
 
     fn pane_list(&self) -> Option<PaneList<'_>> {
-        let pane = self.pane();
-        let property = property_edit::open_list(pane).map(|view| PaneList {
+        property_edit::open_list(self.pane()).map(|view| PaneList {
             view,
             prefix: issue_properties::LIST_PREFIX,
             actions: &issue_properties::LIST_ACTIONS,
             search: &self.properties.search,
-        });
-        property.or_else(|| {
-            attach_picker::open_list(pane).map(|view| PaneList {
-                view,
-                prefix: ATTACH_PREFIX,
-                actions: &ATTACH_ACTIONS,
-                search: &self.attach.search,
-            })
         })
+    }
+
+    fn candidates(&self) -> Option<&CandidatesView> {
+        attach_picker::open_view(self.pane())
     }
 
     fn follow_list_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -735,6 +726,17 @@ impl Shell {
             && !option_list::keeps_keyboard(open.prefix, &open.search.state, window, cx)
         {
             self.handle.send(open.actions.close.clone());
+        }
+    }
+
+    fn follow_candidates_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.candidates().is_none() {
+            return;
+        }
+        if self.attach.was_left(window) {
+            self.handle.send(Intent::CloseAttachPicker);
+        } else if self.attach.lost_focus(window) {
+            self.attach.refocus(window, cx);
         }
     }
 
@@ -836,7 +838,10 @@ impl Shell {
             }),
             shell: shell.clone(),
             pane: PaneKeys::of(main_of(&self.snapshot)),
-            listing: self.pane_list().map(|open| open.actions.close.clone()),
+            listing: self
+                .pane_list()
+                .map(|open| open.actions.close.clone())
+                .or_else(|| self.candidates().map(|_| Intent::CloseAttachPicker)),
             subject: if self.epic_pane_open() {
                 Subject::Epic
             } else {
@@ -1003,7 +1008,6 @@ impl Shell {
         });
         let property = option_list::highlight(property_edit::open_list(self.pane()));
         let create = option_list::highlight(self.create().and_then(|view| view.list.as_ref()));
-        let attach = option_list::highlight(attach_picker::open_list(self.pane()));
         let picked = self.picker().and_then(board_picker::focused_row);
         let destination = self.move_menu().and_then(backlog_menu::highlighted_item);
         let listed = main_of(&self.snapshot)
@@ -1014,7 +1018,6 @@ impl Shell {
             self.menu_scroll.follow(destination),
             self.picker_scroll.follow(picked),
             self.pill_scroll.follow(value),
-            self.attach.scroll.follow(attach),
             self.properties.list_scroll.follow(property),
             self.create_inputs.list_scroll.follow(create),
         ];
@@ -1026,6 +1029,7 @@ impl Shell {
     fn lists_to_follow(&self) -> bool {
         self.open_list().is_some()
             || self.pane_list().is_some()
+            || self.candidates().is_some()
             || self.create_list_field().is_some()
             || self.picker().is_some_and(|picker| picker.open)
             || self.move_menu().is_some()
@@ -1035,7 +1039,6 @@ impl Shell {
                 &self.menu_scroll,
                 &self.picker_scroll,
                 &self.pill_scroll,
-                &self.attach.scroll,
                 &self.properties.list_scroll,
                 &self.create_inputs.list_scroll,
             ]
@@ -1252,6 +1255,7 @@ impl Shell {
             && !self.list_open()
             && !self.pane_open()
             && self.pane_list().is_none()
+            && self.candidates().is_none()
     }
 
     fn list_open(&self) -> bool {
@@ -1636,6 +1640,16 @@ impl Shell {
     fn snapshot_list(&self) -> Option<(bool, usize)> {
         self.pane_list()
             .map(|open| (open.view.loading, open.view.rows.len()))
+            .or_else(|| {
+                self.candidates().map(|view| {
+                    (
+                        view.end
+                            .as_ref()
+                            .is_some_and(|end| matches!(end.end, ListEnd::Loading)),
+                        view.rows.len(),
+                    )
+                })
+            })
     }
 
     fn sync_rows(&self, before_main: Option<&MainView>) {
@@ -1809,7 +1823,12 @@ impl Shell {
                 .map(|_| after_prepaint(shell, Shell::follow_input_focus)),
             self.pane_list()
                 .filter(|_| free)
-                .map(|_| after_prepaint(shell, Shell::follow_list_focus)),
+                .map(|_| after_prepaint(shell, Shell::follow_list_focus))
+                .or_else(|| {
+                    self.candidates()
+                        .filter(|_| free)
+                        .map(|_| after_prepaint(shell, Shell::follow_candidates_focus))
+                }),
         ]
     }
 
@@ -1839,6 +1858,7 @@ impl Shell {
             || self.picker().is_some_and(|picker| picker.open)
             || self.move_menu().is_some()
             || self.pane_list().is_some()
+            || self.candidates().is_some()
     }
 
     fn epic_pane_open(&self) -> bool {
@@ -1983,6 +2003,7 @@ impl Shell {
                 menu,
                 layout.band,
                 main.epics.as_ref().map(|epics| epics.new_epic),
+                &self.attach.refresh_bounds,
                 &self.handle,
                 cx,
             ))

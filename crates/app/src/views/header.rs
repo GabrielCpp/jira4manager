@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Role, Styled as _, div, px,
+    ParentElement as _, Pixels, Role, Styled as _, canvas, div, px,
 };
 use gpui_component::{ActiveTheme as _, h_flex};
 use j4m_core::snapshot::{
@@ -11,6 +11,7 @@ use j4m_core::snapshot::{
 };
 use j4m_core::{CoreHandle, Intent, copy};
 
+use crate::views::attach_picker::RefreshBounds;
 use crate::views::board_picker::{self, PickerControls};
 use crate::views::detail_pane::LEADING_SHRINK;
 use crate::views::layout::Band;
@@ -200,6 +201,7 @@ pub fn render(
     menu: Option<Menu>,
     band: Band,
     new_epic: Option<NewEpic>,
+    refresh_bounds: &RefreshBounds,
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
@@ -271,13 +273,26 @@ pub fn render(
             );
         }
         if header.refresh {
+            let bounds = Rc::clone(refresh_bounds);
             bar = bar.child(
-                button("refresh", copy::REFRESH)
-                    .ghost()
-                    .icon_only(REFRESH_ICON)
-                    .height(26.)
-                    .tooltip(copy::REFRESH)
-                    .on_click(send(handle, Intent::Refresh)),
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(
+                        button("refresh", copy::REFRESH)
+                            .ghost()
+                            .icon_only(REFRESH_ICON)
+                            .height(26.)
+                            .tooltip(copy::REFRESH)
+                            .on_click(send(handle, Intent::Refresh)),
+                    )
+                    .child(
+                        canvas(move |drawn, _, _| bounds.set(Some(drawn)), |_, (), _, _| {})
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                    ),
             );
         }
     }

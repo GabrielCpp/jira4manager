@@ -63,7 +63,7 @@ pub fn settle_progress(list: &mut IssueList, keys: &[String], moves: &HashMap<St
     }
 }
 
-fn parent_since(ends: &[Kept], asked: u64) -> Option<RowValue> {
+pub(crate) fn parent_since(ends: &[Kept], asked: u64) -> Option<RowValue> {
     Kept::merged_since(ends, asked)?
         .values
         .into_iter()

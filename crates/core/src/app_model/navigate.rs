@@ -35,6 +35,9 @@ impl AppModel {
             cmds.push(Cmd::StopList {
                 list: ListId::Children,
             });
+            cmds.push(Cmd::StopList {
+                list: ListId::AddExisting,
+            });
         }
         self.nav = None;
         cmds

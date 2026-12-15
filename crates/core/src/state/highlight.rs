@@ -26,6 +26,15 @@ pub fn settle(tokens: &[String], current: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
+#[must_use]
+pub fn after(tokens: &[String], removed: &str) -> Option<String> {
+    let at = tokens.iter().position(|own| own == removed)?;
+    tokens
+        .get(at + 1)
+        .or_else(|| at.checked_sub(1).and_then(|before| tokens.get(before)))
+        .cloned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,5 +65,15 @@ mod tests {
         assert_eq!(settle(&tokens, Some("z")).as_deref(), Some("a"));
         assert_eq!(settle(&tokens, None).as_deref(), Some("a"));
         assert_eq!(settle(&[], Some("a")), None);
+    }
+
+    #[test]
+    fn after_a_removal_the_next_row_leads_then_the_one_before() {
+        let tokens = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
+        assert_eq!(after(&tokens, "b").as_deref(), Some("c"));
+        assert_eq!(after(&tokens, "c").as_deref(), Some("b"));
+        assert_eq!(after(&tokens, "a").as_deref(), Some("b"));
+        assert_eq!(after(&tokens[..1], "a"), None);
+        assert_eq!(after(&tokens, "z"), None);
     }
 }

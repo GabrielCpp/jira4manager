@@ -6,6 +6,7 @@ pub mod content;
 pub mod epics;
 pub mod large;
 pub mod people;
+pub mod picker;
 pub mod screen_fields;
 pub mod values;
 

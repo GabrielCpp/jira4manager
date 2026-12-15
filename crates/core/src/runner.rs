@@ -20,8 +20,7 @@ use tokio::task::JoinError;
 
 use crate::activity::{Busy, counted};
 use crate::app_model::{
-    AppModel, Candidates, Cmd, DeleteReason, EpicsOpened, Gathered, Msg, NewRow, Opened, Origin,
-    PageQuery,
+    AppModel, Cmd, DeleteReason, EpicsOpened, Gathered, Msg, NewRow, Opened, Origin, PageQuery,
 };
 use crate::clock::Clock;
 use crate::config::DebugOverrides;
@@ -31,7 +30,6 @@ use crate::credential_store::{CredentialStore, KeychainError};
 use crate::jql::ListQuery;
 use crate::ports::JiraConnector;
 use crate::snapshot::{CoreEvent, Intent, ListId, Snapshot};
-use crate::state::attach::Gather;
 use crate::state::backlog::{BacklogAnswer, HeadLists, section_heads};
 use crate::state::board::{
     BoardAnswer, BoardHead, BoardKind, BoardLine, BoardListing, BoardRead, ProjectReads,
@@ -1315,23 +1313,16 @@ impl Executor {
 
     async fn execute_attach(&self, cmd: Cmd) {
         match cmd {
-            Cmd::LoadCandidates {
+            Cmd::ReadCandidateTypes {
                 epoch,
                 project,
                 project_id,
-                epic,
                 serial,
-                type_ids,
-                excluded,
             } => {
-                let gather = Gather::new(&epic, &excluded);
-                let result = self
-                    .gather_candidates(&project, &project_id, type_ids, gather)
-                    .await;
-                self.send(Msg::CandidatesLoaded {
+                let result = self.candidate_types(&project, &project_id).await;
+                self.send(Msg::CandidateTypesRead {
                     epoch,
                     project,
-                    epic,
                     serial,
                     result,
                 });
@@ -1637,40 +1628,14 @@ impl Executor {
         Ok((creatable, levels))
     }
 
-    async fn gather_candidates(
+    async fn candidate_types(
         &self,
         project: &str,
         project_id: &str,
-        known: Option<Vec<String>>,
-        mut gather: Gather,
-    ) -> Result<Candidates, JiraError> {
+    ) -> Result<Vec<String>, JiraError> {
         let api = self.api()?;
-        let type_ids = if let Some(known) = known {
-            known
-        } else {
-            let (creatable, levels) = self.levelled_read(&api, project, project_id).await?;
-            ids_of(&standard_types(&creatable, levels.as_deref()))
-        };
-        if !type_ids.is_empty() {
-            let query = IssueQuery::new(project, &type_ids, PortScope::Candidates);
-            let mut token: Option<String> = None;
-            loop {
-                let page = self
-                    .search_with_wait(&api, &query, token.as_deref())
-                    .await?;
-                let continues = page.continues();
-                token = page.next_page_token;
-                if gather.take(page.issues) || !continues {
-                    break;
-                }
-            }
-        }
-        let (rows, more) = gather.finish();
-        Ok(Candidates {
-            rows,
-            more,
-            type_ids,
-        })
+        let (creatable, levels) = self.levelled_read(&api, project, project_id).await?;
+        Ok(ids_of(&standard_types(&creatable, levels.as_deref())))
     }
 
     async fn read_membership(&self, key: &str) -> Result<IssueRow, JiraError> {
@@ -1745,16 +1710,6 @@ impl Executor {
             }
         };
         Ok(PickAnswer::Picks(picks))
-    }
-
-    async fn search_with_wait(
-        &self,
-        api: &Arc<dyn JiraApi>,
-        query: &IssueQuery,
-        token: Option<&str>,
-    ) -> Result<SearchPage, JiraError> {
-        self.with_wait(Backoff::AsAsked, || api.search_page(query, token))
-            .await
     }
 
     async fn open_epics(

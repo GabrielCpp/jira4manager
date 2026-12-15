@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use j4m_core::copy;
-use j4m_core::snapshot::{ChildrenView, Intent, ListView, ProgressView, ViewKind};
+use j4m_core::snapshot::{
+    CandidatesView, ChildrenView, Intent, ListEnd, ListId, ProgressView, ViewKind,
+};
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, project_open};
 use jira_api::local_jira::{Call, FakeJira};
 use jira_api::scenario::{self, AttachProject, AttachRecords, parent_of};
@@ -39,19 +41,39 @@ fn first_of_case() -> (FakeJira, AttachProject, CoreHarness) {
     (fake, records.case, harness)
 }
 
-fn picker(harness: &CoreHarness) -> Option<ListView> {
+fn picker(harness: &CoreHarness) -> Option<CandidatesView> {
     epic_parts(harness).picker.map(|view| *view)
 }
 
 fn offered(harness: &CoreHarness) -> Vec<String> {
     picker(harness)
-        .map(|view| view.rows.into_iter().map(|row| row.token).collect())
+        .map(|view| view.rows.into_iter().map(|row| row.key).collect())
         .unwrap_or_default()
 }
 
 fn add_existing(harness: &CoreHarness) {
     harness.send(Intent::OpenAttachPicker);
-    harness.settle_until(|_| picker(harness).is_some_and(|view| !view.loading));
+    harness.settle_until(|_| picker(harness).is_some_and(|view| !awaiting(&view)));
+}
+
+fn awaiting(view: &CandidatesView) -> bool {
+    matches!(
+        view.end.as_ref().map(|end| &end.end),
+        Some(ListEnd::Loading)
+    )
+}
+
+fn failed_end(view: &CandidatesView) -> bool {
+    matches!(
+        view.end.as_ref().map(|end| &end.end),
+        Some(ListEnd::PageFailed { .. })
+    )
+}
+
+fn press_end(harness: &CoreHarness) {
+    harness.send(Intent::LoadMore {
+        list: ListId::AddExisting,
+    });
 }
 
 fn choose(harness: &CoreHarness, key: &str) {
@@ -108,21 +130,13 @@ fn the_picker_lists_the_open_standard_issues_of_the_project_outside_the_epic() {
                 .iter()
                 .all(|key| key.starts_with(&format!("{project}-")))
         );
-        let rows = picker(&harness).unwrap().rows;
-        let groups: Vec<bool> = rows
+        let numbers: Vec<u32> = picker(&harness)
+            .unwrap()
+            .rows
             .iter()
-            .map(|row| row.group.as_ref().unwrap().id == "elsewhere")
+            .map(|row| number(&row.key))
             .collect();
-        assert!(groups.is_sorted(), "{project}");
-        for elsewhere_group in [false, true] {
-            let numbers: Vec<u32> = rows
-                .iter()
-                .zip(&groups)
-                .filter(|(_, group)| **group == elsewhere_group)
-                .map(|(row, _)| number(&row.token))
-                .collect();
-            assert!(numbers.is_sorted(), "{project} {elsewhere_group}");
-        }
+        assert!(numbers.is_sorted(), "{project}");
         let searches = requests_to(&fake, Call::SearchCandidates);
         assert_eq!(searches.len(), 1);
         let jql = &searches[0].detail;
@@ -251,7 +265,8 @@ fn an_attach_sends_one_parent_edit_and_one_read_and_confirms() {
     choose(&harness, &key);
     harness.settle();
 
-    assert!(picker(&harness).is_none());
+    assert!(!offered(&harness).contains(&key));
+    assert!(picker(&harness).is_some());
     assert_eq!(saving_children(&harness), std::slice::from_ref(&key));
     assert_eq!(progress(&harness, &records.first), counted(1, 1, 4));
     assert!(!message_text(&harness).unwrap_or_default().contains(&key));
@@ -553,7 +568,25 @@ fn the_only_child_leaves_its_epic_empty_there_too() {
 }
 
 #[test]
-fn a_later_page_that_fails_leaves_no_partial_list_and_try_again_reads_it() {
+fn a_first_page_that_fails_leaves_no_list_and_try_again_reads_it() {
+    let (fake, records) = attach_world();
+    scenario::with_loose_tasks(&fake, "CASE", 150);
+    let harness = open_epic(&fake, "CASE", &records.case.first);
+    fake.refuse_next(Call::SearchCandidates, 500);
+    harness.send(Intent::OpenAttachPicker);
+    harness.settle_until(|_| picker(&harness).is_some_and(|view| !awaiting(&view)));
+
+    let view = picker(&harness).unwrap();
+    assert_eq!(view.rows.len(), 0);
+    assert!(failed_end(&view));
+    assert_eq!(view.count, copy::NO_COUNT);
+    press_end(&harness);
+    harness.settle_until(|_| picker(&harness).is_some_and(|view| !awaiting(&view)));
+    assert!(offered(&harness).len() > 150);
+}
+
+#[test]
+fn a_later_page_that_fails_keeps_the_rows_and_try_again_reads_it() {
     let (fake, records) = attach_world();
     scenario::with_loose_tasks(&fake, "CASE", 150);
     let harness = open_epic(&fake, "CASE", &records.case.first);
@@ -562,13 +595,13 @@ fn a_later_page_that_fails_leaves_no_partial_list_and_try_again_reads_it() {
     harness.settle_until(|_| count(&harness, Call::SearchCandidates) == 1);
     fake.refuse_next(Call::SearchCandidates, 500);
     held.release();
-    harness.settle_until(|_| picker(&harness).is_some_and(|view| !view.loading));
+    harness.settle_until(|_| picker(&harness).is_some_and(|view| failed_end(&view)));
 
     let view = picker(&harness).unwrap();
-    assert_eq!(view.rows.len(), 0);
-    assert!(view.error.unwrap().starts_with("HTTP 500: "));
-    harness.send(Intent::RetryAttachPicker);
-    harness.settle_until(|_| picker(&harness).is_some_and(|view| !view.loading));
+    assert_ne!(view.rows.len(), 0);
+    assert!(view.count.contains('+'));
+    press_end(&harness);
+    harness.settle_until(|_| picker(&harness).is_some_and(|view| view.end.is_none()));
     assert!(offered(&harness).len() > 150);
 }
 
@@ -587,20 +620,17 @@ fn a_429_candidate_page_repeats_as_the_search_rule_says() {
         for _ in 0..sends {
             harness.advance(Duration::from_secs(1));
         }
-        harness.settle_until(|_| picker(&harness).is_some_and(|view| !view.loading));
+        harness.settle_until(|_| picker(&harness).is_some_and(|view| !awaiting(&view)));
 
         assert_eq!(count(&harness, Call::SearchCandidates), sends);
         let view = picker(&harness).unwrap();
         assert_eq!(!view.rows.is_empty(), listed);
-        assert_eq!(
-            view.error.is_some_and(|line| line.starts_with("HTTP 429")),
-            !listed
-        );
+        assert_eq!(failed_end(&view), !listed);
     }
 }
 
 #[test]
-fn the_first_thousand_by_key_are_offered_with_the_note() {
+fn a_thousand_candidates_are_offered_a_press_at_a_time_in_key_order() {
     let (fake, records) = attach_world();
     scenario::with_loose_tasks(&fake, "CASE", 1200);
     let harness = open_epic(&fake, "CASE", &records.case.first);
@@ -609,22 +639,17 @@ fn the_first_thousand_by_key_are_offered_with_the_note() {
 
     let view = picker(&harness).unwrap();
     assert_eq!(view.rows.len(), 1000);
-    assert_eq!(view.footer.unwrap().text, copy::CANDIDATE_CAP_NOTE);
-    let last = view
-        .rows
-        .iter()
-        .map(|row| number(&row.token))
-        .max()
-        .unwrap();
-    let sent = count(&harness, Call::SearchCandidates);
-    harness.send(Intent::SetAttachSearch {
-        text: format!("CASE-{}", last + 150),
-    });
-    harness.settle();
+    assert!(view.count.starts_with("1,000+"));
+    let numbers: Vec<u32> = view.rows.iter().map(|row| number(&row.key)).collect();
+    assert!(numbers.is_sorted());
+    assert!(count(&harness, Call::SearchCandidates) >= 10);
+    press_end(&harness);
+    harness.settle_until(|_| picker(&harness).is_some_and(|view| view.end.is_none()));
     let view = picker(&harness).unwrap();
-    assert_eq!(view.nothing.as_deref(), Some(copy::NO_MATCHING_ISSUES));
-    assert!(view.footer.is_some());
-    assert_eq!(count(&harness, Call::SearchCandidates), sent);
+    assert!(view.rows.len() > 1000);
+    assert!(!view.count.contains('+'));
+    let numbers: Vec<u32> = view.rows.iter().map(|row| number(&row.key)).collect();
+    assert!(numbers.is_sorted());
 }
 
 #[test]
@@ -744,10 +769,7 @@ fn a_project_with_no_level_zero_type_searches_nothing_and_says_so() {
         );
         let view = picker(&harness).unwrap();
         assert_eq!(view.nothing.as_deref(), Some(copy::NO_OPEN_ISSUE_TO_ADD));
-        assert_eq!(
-            (view.loading, view.rows.len(), view.error),
-            (false, 0, None)
-        );
+        assert_eq!((view.rows.len(), view.end), (0, None));
         assert_eq!(count(&harness, Call::ListProjectIssueTypes), 1);
     }
 }
@@ -758,8 +780,8 @@ fn no_failure_text_shows_the_token() {
     let echo = || JiraError::status(400, vec![format!("Rejected {TEST_TOKEN}")]);
     fake.fail_next(Call::SearchCandidates, echo());
     add_existing(&harness);
-    assert!(picker(&harness).unwrap().error.is_some());
-    harness.send(Intent::RetryAttachPicker);
+    assert!(failed_end(&picker(&harness).unwrap()));
+    press_end(&harness);
     harness.settle_until(|_| !offered(&harness).is_empty());
     fake.fail_next(Call::EditIssue, echo());
 

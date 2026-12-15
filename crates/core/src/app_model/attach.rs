@@ -1,28 +1,23 @@
-use std::borrow::Cow;
+use jira_api::{
+    IssueQuery, IssueRow, JiraError, ParentRef, PortScope, format_jira_time, parse_jira_time,
+};
 
-use jira_api::{IssueRow, JiraError, format_jira_time, parse_jira_time};
-
+use super::list_end::{added_among, candidates_end, page_cmds};
 use super::membership::{Joining, ParentEnd, parent_save, under};
-use super::option_list::{show_state, single_view};
-use super::{AppModel, Candidates, Cmd, Msg, Place};
+use super::{AppModel, Cmd, Msg, PageQuery, Place};
 use crate::copy;
-use crate::snapshot::{Intent, IssueOption, ListFooter, ListRowView, ListView, RowGroup};
-use crate::state::attach::{AttachPicker, Candidate, CandidateRead, may_attach, offered};
-use crate::state::detail_pane::PARENT_ID;
+use crate::snapshot::{CandidateRow, CandidatesView, Intent, ListEnd, ListId};
+use crate::state::attach::{
+    AttachPicker, Candidate, CandidateTypes, first_page_in, may_attach, press_reach, sift,
+};
+use crate::state::detail_pane::{PARENT_ID, Pane};
 use crate::state::epic_list::EpicPane;
 use crate::state::highlight;
-use crate::state::membership::ParentMove;
+use crate::state::issue_list::RowValue;
+use crate::state::kept_list::{KeptList, Paged};
+use crate::state::membership::{ParentMove, parent_since};
 use crate::state::message::Toast;
-use crate::state::option_list::ListState;
-
-const LOOSE: RowGroup = RowGroup {
-    id: "loose",
-    name: Cow::Borrowed(copy::IN_NO_EPIC),
-};
-const ELSEWHERE: RowGroup = RowGroup {
-    id: "elsewhere",
-    name: Cow::Borrowed(copy::IN_ANOTHER_EPIC),
-};
+use crate::state::paged_list::{Ask, PageAnswer, Phase};
 
 fn tokens(candidates: &[Candidate<'_>]) -> Vec<String> {
     candidates
@@ -31,32 +26,29 @@ fn tokens(candidates: &[Candidate<'_>]) -> Vec<String> {
         .collect()
 }
 
-fn row_view(candidate: Candidate<'_>, highlight: Option<&str>) -> ListRowView {
+fn row_view(candidate: Candidate<'_>, highlight: Option<&str>) -> CandidateRow {
     let Candidate { row, from } = candidate;
-    let issue_type = row.fields.issuetype.as_ref().map(|kind| kind.name.clone());
-    let from = from.map(copy::from_epic);
-    ListRowView {
-        token: row.key.clone(),
-        label: copy::candidate_label(
-            issue_type.as_deref().unwrap_or_default(),
-            &row.key,
-            &row.fields.summary,
-            from.as_deref(),
-        ),
-        detail: None,
-        chosen: false,
+    let kind = row
+        .fields
+        .issuetype
+        .as_ref()
+        .map(|kind| kind.name.clone())
+        .unwrap_or_default();
+    CandidateRow {
+        key: row.key.clone(),
+        kind,
+        summary: row.fields.summary.clone(),
+        from: from.map(str::to_owned),
+        label: copy::candidate_label(&row.key, &row.fields.summary, from),
         highlighted: highlight == Some(row.key.as_str()),
-        group: Some(if from.is_some() { ELSEWHERE } else { LOOSE }),
-        issue: Some(IssueOption {
-            issue_type,
-            key: row.key.clone(),
-            summary: row.fields.summary.clone(),
-            status: None,
-            from,
-        }),
-        trailing: None,
-        mark: None,
     }
+}
+
+pub(super) struct Landing<'a> {
+    pub generation: u64,
+    pub asked: u64,
+    pub token: Option<&'a str>,
+    pub result: PageAnswer,
 }
 
 impl AppModel {
@@ -66,12 +58,11 @@ impl AppModel {
         }
         match intent {
             Intent::OpenAttachPicker => return self.open_attach_picker(),
-            Intent::SetAttachSearch { text } => self.set_attach_search(text),
             Intent::MoveAttachHighlight { down } => self.move_attach_highlight(down),
+            Intent::HighlightCandidate { key } => self.highlight_candidate(key),
             Intent::ChooseAttachHighlight => return self.choose_attach_highlight(),
             Intent::ChooseAttachRow { token } => return self.choose_attach_row(&token),
-            Intent::RetryAttachPicker => return self.retry_attach_picker(),
-            Intent::CloseAttachPicker => self.close_attach_picker(),
+            Intent::CloseAttachPicker => return self.drop_picker(),
             _ => {}
         }
         Vec::new()
@@ -79,15 +70,13 @@ impl AppModel {
 
     pub(super) fn attach_answered(&mut self, answer: Msg) -> Vec<Cmd> {
         match answer {
-            Msg::CandidatesLoaded {
+            Msg::CandidateTypesRead {
                 epoch,
                 project,
-                epic,
                 serial,
                 result,
             } if self.in_main(epoch) && self.current.as_deref() == Some(project.as_str()) => {
-                self.candidates_loaded(&project, &epic, serial, self.token_hidden(result));
-                Vec::new()
+                self.candidate_types_read(&project, serial, self.token_hidden(result))
             }
             Msg::AttachSent { epoch, key, result } if self.in_main(epoch) => {
                 self.attach_sent(&key, self.token_hidden(result))
@@ -119,53 +108,253 @@ impl AppModel {
         };
         let serial = self.next_generation();
         self.close_property_control();
+        let mut cmds = self.drop_picker();
+        let known = self.standard_types.get(&project).cloned();
         if let Some(pane) = self.epic_pane.as_mut() {
-            pane.picker = Some(AttachPicker::open(&epic, &project, serial));
+            let mut picker = AttachPicker::open(&epic, &project, serial);
+            if let Some(ids) = known {
+                picker.types = CandidateTypes::Known(ids);
+            }
+            pane.picker = Some(picker);
         }
-        self.load_candidates()
+        cmds.extend(self.start_candidates());
+        cmds
     }
 
-    fn load_candidates(&self) -> Vec<Cmd> {
-        let Some(picker) = self.picker() else {
-            return Vec::new();
-        };
-        let Some(project_id) = self.project_id(&picker.project) else {
-            return Vec::new();
-        };
-        let excluded = self
-            .property_saves
-            .iter()
-            .filter(|(at, _)| at.field == PARENT_ID)
-            .map(|(at, _)| at.issue.clone())
-            .collect();
-        vec![Cmd::LoadCandidates {
-            epoch: self.epoch,
-            project: picker.project.clone(),
-            project_id,
-            epic: picker.epic.clone(),
-            serial: picker.serial,
-            type_ids: self.standard_types.get(&picker.project).cloned(),
-            excluded,
-        }]
+    pub(super) fn drop_picker(&mut self) -> Vec<Cmd> {
+        let held = self
+            .epic_pane
+            .as_mut()
+            .is_some_and(|pane| pane.picker.take().is_some());
+        if held {
+            vec![Cmd::StopList {
+                list: ListId::AddExisting,
+            }]
+        } else {
+            Vec::new()
+        }
     }
 
-    fn retry_attach_picker(&mut self) -> Vec<Cmd> {
+    fn types_cmd(&mut self) -> Vec<Cmd> {
         let serial = self.next_generation();
-        let Some(picker) = self
-            .picker_mut()
-            .filter(|picker| matches!(picker.read, CandidateRead::Failed(_)))
-        else {
+        let Some(picker) = self.picker_mut() else {
             return Vec::new();
         };
         picker.serial = serial;
-        picker.read = CandidateRead::Loading;
-        self.load_candidates()
+        picker.types = CandidateTypes::Asking;
+        let project = picker.project.clone();
+        let Some(project_id) = self.project_id(&project) else {
+            if let Some(picker) = self.picker_mut() {
+                picker.types = CandidateTypes::Failed;
+            }
+            return Vec::new();
+        };
+        vec![Cmd::ReadCandidateTypes {
+            epoch: self.epoch,
+            project,
+            project_id,
+            serial,
+        }]
     }
 
-    fn close_attach_picker(&mut self) {
-        if let Some(pane) = self.epic_pane.as_mut() {
-            pane.picker = None;
+    fn start_candidates(&mut self) -> Vec<Cmd> {
+        let known = self
+            .picker()
+            .is_some_and(|picker| picker.type_ids().is_some());
+        if !known {
+            return self.types_cmd();
         }
+        let generation = self.next_generation();
+        let Some(picker) = self.picker_mut() else {
+            return Vec::new();
+        };
+        let Some(query) = picker.query() else {
+            let none = IssueQuery::new(&picker.project, &[], PortScope::Candidates);
+            picker.list = Some(KeptList::settled(none, generation));
+            return Vec::new();
+        };
+        let (list, asks) = KeptList::started_with(query, generation, press_reach());
+        picker.list = Some(list);
+        self.candidates_cmds(asks)
+    }
+
+    fn candidate_types_read(
+        &mut self,
+        project: &str,
+        serial: u64,
+        result: Result<Vec<String>, JiraError>,
+    ) -> Vec<Cmd> {
+        if self.picker().is_none_or(|picker| picker.serial != serial) {
+            return Vec::new();
+        }
+        let Ok(ids) = result else {
+            if let Some(picker) = self.picker_mut() {
+                picker.types = CandidateTypes::Failed;
+            }
+            return Vec::new();
+        };
+        if !ids.is_empty() {
+            self.standard_types.insert(project.to_owned(), ids.clone());
+        }
+        if let Some(picker) = self.picker_mut() {
+            picker.types = CandidateTypes::Known(ids);
+        }
+        self.start_candidates()
+    }
+
+    pub(super) fn candidates_cmds(&self, asks: Vec<Ask>) -> Vec<Cmd> {
+        let (Some(project), Some(list)) = (
+            self.current.as_deref(),
+            self.picker().and_then(|picker| picker.list.as_ref()),
+        ) else {
+            return Vec::new();
+        };
+        page_cmds(
+            (self.epoch, project),
+            ListId::AddExisting,
+            self.generation,
+            asks,
+            |generation| list.query_of(generation).cloned().map(PageQuery::Rows),
+        )
+    }
+
+    pub(super) fn restart_candidates(&mut self) -> Vec<Cmd> {
+        let Some(known) = self.picker().map(|picker| picker.type_ids().is_some()) else {
+            return Vec::new();
+        };
+        if !known {
+            return self.types_cmd();
+        }
+        let mut counter = self.generation;
+        let mut next = || {
+            counter += 1;
+            counter
+        };
+        let generation = next();
+        let Some(picker) = self.picker_mut() else {
+            return Vec::new();
+        };
+        let asks = match (picker.query(), picker.list.as_mut()) {
+            (Some(query), Some(list)) => {
+                list.restart_with(query, generation, &mut next, press_reach())
+            }
+            (Some(query), None) => {
+                let (list, asks) = KeptList::started_with(query, generation, press_reach());
+                picker.list = Some(list);
+                asks
+            }
+            (None, _) => {
+                let none = IssueQuery::new(&picker.project, &[], PortScope::Candidates);
+                picker.list = Some(KeptList::settled(none, generation));
+                Vec::new()
+            }
+        };
+        self.generation = counter;
+        self.candidates_cmds(asks)
+    }
+
+    pub(super) fn refresh_candidates(&mut self) -> Vec<Cmd> {
+        if self.picker().is_some() {
+            self.restart_candidates()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub(super) fn press_candidates_end(&mut self) -> Vec<Cmd> {
+        if self.place != Place::Main {
+            return Vec::new();
+        }
+        let Some(picker) = self.picker() else {
+            return Vec::new();
+        };
+        match picker.types {
+            CandidateTypes::Failed => return self.types_cmd(),
+            CandidateTypes::Asking => return Vec::new(),
+            CandidateTypes::Known(_) => {}
+        }
+        let Some(list) = self.picker_mut().and_then(|picker| picker.list.as_mut()) else {
+            return Vec::new();
+        };
+        if list.restart.is_none()
+            && (list.refresh_failed || matches!(list.shown.phase, Phase::FailedEmpty { .. }))
+        {
+            return self.restart_candidates();
+        }
+        let asks = list.press();
+        self.candidates_cmds(asks)
+    }
+
+    fn sift_candidates(&self, rows: Vec<IssueRow>, epic: &str, asked: u64) -> Vec<IssueRow> {
+        let written = |key: &str| {
+            let value = self
+                .kept
+                .get(key)
+                .and_then(|ends| parent_since(ends, asked))?;
+            match value {
+                RowValue::Parent(parent) => Some(parent),
+                _ => None,
+            }
+        };
+        sift(rows, epic, written, |key| self.parent_writing(key))
+    }
+
+    pub(super) fn candidates_page(
+        &mut self,
+        (epoch, project): (u64, &str),
+        landing: Landing<'_>,
+    ) -> Vec<Cmd> {
+        let Landing {
+            generation,
+            asked,
+            token,
+            result,
+        } = landing;
+        if !self.in_project(epoch, project) {
+            return Vec::new();
+        }
+        let Some(epic) = self
+            .picker()
+            .filter(|picker| picker.list.is_some())
+            .map(|picker| picker.epic.clone())
+        else {
+            return Vec::new();
+        };
+        let result = result.map(|(rows, next)| (self.sift_candidates(rows, &epic, asked), next));
+        let next = self.generation + 1;
+        let Some(picker) = self.picker_mut() else {
+            return Vec::new();
+        };
+        let Some(list) = picker.list.as_mut() else {
+            return Vec::new();
+        };
+        let Some(paged) = list.page_to_goal(generation, token, result) else {
+            return Vec::new();
+        };
+        let mut failed = false;
+        let asks = match paged {
+            Paged::Shown(asks) => asks,
+            Paged::Restart(asks) => {
+                if list.restart.as_ref().is_some_and(first_page_in) && list.land() {
+                    picker.landed += 1;
+                    picker.highlight = None;
+                }
+                asks
+            }
+            Paged::RestartFailed { .. } => {
+                list.fail_restart(next);
+                failed = true;
+                Vec::new()
+            }
+        };
+        if failed {
+            self.generation = next;
+            if let Some((activity, _)) = self.live_epics() {
+                activity.failed_since_start = true;
+            }
+        }
+        self.settle_attach_highlight();
+        self.candidates_cmds(asks)
     }
 
     fn settle_attach_highlight(&mut self) {
@@ -176,12 +365,13 @@ impl AppModel {
         }
     }
 
-    fn set_attach_search(&mut self, text: String) {
-        let Some(picker) = self.picker_mut().filter(|picker| picker.text != text) else {
+    fn highlight_candidate(&mut self, key: String) {
+        if !self.picker_tokens().contains(&key) {
             return;
-        };
-        picker.text = text;
-        self.settle_attach_highlight();
+        }
+        if let Some(picker) = self.picker_mut() {
+            picker.highlight = Some(key);
+        }
     }
 
     fn move_attach_highlight(&mut self, down: bool) {
@@ -204,21 +394,25 @@ impl AppModel {
         let Some(picker) = self.picker() else {
             return Vec::new();
         };
-        let CandidateRead::Listed { type_ids, .. } = &picker.read else {
+        let Some(type_ids) = picker.type_ids() else {
             return Vec::new();
         };
-        let chosen = picker
-            .candidates(|key| self.parent_writing(key))
-            .into_iter()
+        let listed = picker.candidates(|key| self.parent_writing(key));
+        let chosen = listed
+            .iter()
             .find(|candidate| candidate.row.key == token)
             .filter(|candidate| may_attach(candidate.row, &picker.project, type_ids))
             .map(|candidate| candidate.row.clone());
         let Some(row) = chosen else {
             return Vec::new();
         };
+        let next = highlight::after(&tokens(&listed), token);
         let (project, epic) = (picker.project.clone(), picker.epic.clone());
-        self.close_attach_picker();
-        self.pick_child(&project, epic, &row)
+        let cmds = self.pick_child(&project, epic, &row);
+        if let Some(picker) = self.picker_mut() {
+            picker.highlight = next;
+        }
+        cmds
     }
 
     fn pick_child(&mut self, project: &str, epic: String, row: &IssueRow) -> Vec<Cmd> {
@@ -264,39 +458,37 @@ impl AppModel {
         }]
     }
 
-    fn candidates_loaded(
-        &mut self,
-        project: &str,
-        epic: &str,
-        serial: u64,
-        result: Result<Candidates, JiraError>,
-    ) {
-        if !self
-            .picker()
-            .is_some_and(|picker| picker.epic == epic && picker.serial == serial)
-        {
-            return;
-        }
-        let read = match result {
-            Ok(found) => {
-                if !found.type_ids.is_empty() {
-                    self.standard_types
-                        .insert(project.to_owned(), found.type_ids.clone());
-                }
-                CandidateRead::Listed {
-                    rows: found.rows,
-                    more: found.more,
-                    type_ids: found.type_ids,
-                }
-            }
-            Err(error) => {
-                CandidateRead::Failed(self.without_token(copy::candidates_failure_line(&error)))
-            }
-        };
+    fn candidate_returns(&mut self, restored: &IssueRow) {
         if let Some(picker) = self.picker_mut() {
-            picker.read = read;
+            let own = restored
+                .fields
+                .parent
+                .as_ref()
+                .is_some_and(|parent| parent.key == picker.epic);
+            if !own {
+                picker.return_row(restored);
+            }
         }
-        self.settle_attach_highlight();
+    }
+
+    fn candidate_taken(&mut self, key: &str, epic: &str) {
+        if let Some(picker) = self.picker_mut()
+            && picker.epic == epic
+        {
+            picker.drop_row(key);
+        }
+    }
+
+    fn candidate_parent(&mut self, row: &IssueRow, parent: Option<&ParentRef>) {
+        let Some(picker) = self.picker_mut() else {
+            return;
+        };
+        if parent.is_some_and(|parent| parent.key == picker.epic) {
+            picker.drop_row(&row.key);
+        } else {
+            picker.drop_row(&row.key);
+            picker.return_row(&under(row, parent.cloned()));
+        }
     }
 
     fn attach_sent(&mut self, key: &str, result: Result<(), JiraError>) -> Vec<Cmd> {
@@ -317,9 +509,13 @@ impl AppModel {
             }
             Err(error) => error,
         };
-        let Some(epic) = self.undo_move(key).and_then(|moving| moving.to) else {
+        let Some((epic, restored)) = self
+            .undo_move(key)
+            .and_then(|moving| Some((moving.to.clone()?, under(&moving.row, moving.former))))
+        else {
             return Vec::new();
         };
+        self.candidate_returns(&restored);
         let text = self.without_token(copy::attach_refused(key, &epic, &error));
         self.save_failed(key, text)
     }
@@ -335,6 +531,7 @@ impl AppModel {
         let (end, toast) = match result {
             Ok(read) => {
                 let parent = read.fields.parent;
+                self.candidate_parent(&attach.row, parent.as_ref());
                 let status = read.fields.status;
                 let updated = parse_jira_time(&read.fields.updated).unwrap_or(sent);
                 let mut moved = under(&attach.row, parent.clone());
@@ -360,6 +557,7 @@ impl AppModel {
                 (end, toast)
             }
             Err(error) => {
+                self.candidate_taken(key, epic);
                 let line = copy::attach_unconfirmed(key, epic, &error);
                 let toast = Toast::unconfirmed(self.without_token(line));
                 let end = ParentEnd {
@@ -379,36 +577,55 @@ impl AppModel {
         cmds
     }
 
-    pub(super) fn attach_list(&self, pane: &EpicPane) -> Option<Box<ListView>> {
-        let picker = pane.picker.as_ref()?;
-        let pending = |key: &str| self.parent_writing(key);
-        let rows = picker
-            .candidates(pending)
+    pub(super) fn candidates_view(
+        &self,
+        pane: &Pane,
+        epic: &EpicPane,
+    ) -> Option<Box<CandidatesView>> {
+        let picker = epic.picker.as_ref()?;
+        let candidates = picker.candidates(|key| self.parent_writing(key));
+        let drawn: Vec<&str> = candidates
+            .iter()
+            .map(|candidate| candidate.row.key.as_str())
+            .collect();
+        let end = candidates_end(picker, drawn.len());
+        let list = picker.list.as_ref();
+        let waiting = matches!(end.as_ref().map(|view| &view.end), Some(ListEnd::Loading));
+        let refresh_failed = list.is_some_and(|kept| kept.restart.is_none() && kept.refresh_failed);
+        let failed_first = matches!(picker.types, CandidateTypes::Failed)
+            || (refresh_failed && drawn.is_empty())
+            || list.is_some_and(|kept| {
+                kept.restart.is_none() && matches!(kept.shown.phase, Phase::FailedEmpty { .. })
+            });
+        let count = if failed_first {
+            copy::NO_COUNT.to_owned()
+        } else if waiting || list.is_none() {
+            copy::LOADING.to_owned()
+        } else {
+            let whole = list.is_some_and(|kept| kept.shown.is_whole());
+            copy::issues_counted(drawn.len(), !whole || refresh_failed)
+        };
+        let nothing = list
+            .filter(|kept| kept.shown.is_whole() && drawn.is_empty() && !refresh_failed)
+            .map(|_| copy::NO_OPEN_ISSUE_TO_ADD.to_owned());
+        let added = list.and_then(|kept| added_among(ListId::AddExisting, kept, &drawn));
+        let named = pane.title.clone().unwrap_or_else(|| epic.key.clone());
+        let rows = candidates
             .into_iter()
             .map(|candidate| row_view(candidate, picker.highlight.as_deref()))
             .collect();
-        let title = copy::attach_picker_title(&picker.project, &picker.epic);
-        let mut view = single_view(&format!("attach-{}", picker.opened), &title, rows);
-        view.title = Some(title);
-        copy::FIND_AN_ISSUE.clone_into(&mut view.search_label);
-        view.loading_label = copy::LOADING_ISSUES;
-        match &picker.read {
-            CandidateRead::Loading => show_state(&mut view, ListState::Loading, ""),
-            CandidateRead::Failed(line) => {
-                show_state(&mut view, ListState::Failed(line.clone()), "");
-            }
-            CandidateRead::Listed { rows, more, .. } => {
-                if offered(rows, &picker.epic, pending).is_empty() {
-                    view.nothing = Some(copy::NO_OPEN_ISSUE_TO_ADD.to_owned());
-                } else if view.rows.is_empty() {
-                    view.nothing = Some(copy::NO_MATCHING_ISSUES.to_owned());
-                }
-                view.footer = more.then(|| ListFooter {
-                    text: copy::CANDIDATE_CAP_NOTE.to_owned(),
-                    clear: false,
-                });
-            }
-        }
-        Some(Box::new(view))
+        Some(Box::new(CandidatesView {
+            epic: epic.key.clone(),
+            opened: picker.opened,
+            dialog: copy::add_existing_dialog(&named),
+            title: copy::ADD_EXISTING_HEADING.to_owned(),
+            count,
+            count_quiet: list.is_some_and(KeptList::in_flight),
+            rows,
+            nothing,
+            end,
+            added,
+            landed: picker.landed,
+        }))
     }
 }

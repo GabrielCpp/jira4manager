@@ -721,6 +721,7 @@ pub enum ListId {
     Board,
     Section(SectionKey),
     KanbanBacklog,
+    AddExisting,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -941,10 +942,35 @@ pub struct EpicRowView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CandidateRow {
+    pub key: String,
+    pub kind: String,
+    pub summary: String,
+    pub from: Option<String>,
+    pub label: String,
+    pub highlighted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CandidatesView {
+    pub epic: String,
+    pub opened: u64,
+    pub dialog: String,
+    pub title: String,
+    pub count: String,
+    pub count_quiet: bool,
+    pub rows: Vec<CandidateRow>,
+    pub nothing: Option<String>,
+    pub end: Option<ListEndView>,
+    pub added: Option<Added>,
+    pub landed: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EpicParts {
     pub children: Option<ChildrenView>,
     pub child_actions: bool,
-    pub picker: Option<Box<ListView>>,
+    pub picker: Option<Box<CandidatesView>>,
     pub updated: Option<String>,
     pub hints: Vec<KeyHint>,
     pub focus: Option<ChildFocusMove>,
@@ -1437,9 +1463,6 @@ pub enum Intent {
         keyboard: bool,
     },
     OpenAttachPicker,
-    SetAttachSearch {
-        text: String,
-    },
     MoveAttachHighlight {
         down: bool,
     },
@@ -1447,7 +1470,9 @@ pub enum Intent {
     ChooseAttachRow {
         token: String,
     },
-    RetryAttachPicker,
+    HighlightCandidate {
+        key: String,
+    },
     CloseAttachPicker,
     CloseCreate,
     ChooseCreateType {

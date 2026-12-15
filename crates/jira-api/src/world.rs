@@ -912,6 +912,7 @@ pub enum FakeGroup {
     OpenEpics,
     DoneEpics,
     Children,
+    Candidates,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2897,6 +2898,8 @@ impl World {
             FakeGroup::Children
         } else if lists_not_done(query) && first == Some(OrderField::Updated) {
             FakeGroup::OpenEpics
+        } else if first == Some(OrderField::Key) && self.asks_candidates(&project, query) {
+            FakeGroup::Candidates
         } else {
             let category = single(query, Field::StatusCategory)?;
             let windowed = query.filters.iter().any(|f| f.field == Field::Updated);
@@ -2942,6 +2945,25 @@ impl World {
                 .flat_map(|f| f.values.iter().cloned())
                 .collect(),
         })
+    }
+
+    fn asks_candidates(&self, project: &str, query: &Query) -> bool {
+        let epic = self.type_id_of(project, "Epic");
+        let mut types = query
+            .filters
+            .iter()
+            .filter(|f| f.field == Field::IssueType)
+            .peekable();
+        let named = types.peek().is_some();
+        let epics = types.any(|f| epic.as_ref().is_some_and(|epic| f.values.contains(epic)));
+        named
+            && !epics
+            && lists_not_done(query)
+            && !query
+                .filters
+                .iter()
+                .chain(query.group_leaves())
+                .any(|f| matches!(f.field, Field::Parent | Field::Text))
     }
 
     fn meet_group_search(&mut self, query: &Query, token: Option<&str>) -> Result<(), Refusal> {

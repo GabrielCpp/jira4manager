@@ -439,7 +439,7 @@ impl BoardMemory {
                 BacklogLists::Kanban(held) => Some(&held.kept),
                 BacklogLists::Sections(_) => None,
             },
-            ListId::Issues(_) | ListId::Epics(_) | ListId::Children => None,
+            ListId::Issues(_) | ListId::Epics(_) | ListId::Children | ListId::AddExisting => None,
         }
     }
 
@@ -460,7 +460,7 @@ impl BoardMemory {
                 BacklogLists::Kanban(held) => Some(&mut held.kept),
                 BacklogLists::Sections(_) => None,
             },
-            ListId::Issues(_) | ListId::Epics(_) | ListId::Children => None,
+            ListId::Issues(_) | ListId::Epics(_) | ListId::Children | ListId::AddExisting => None,
         }
     }
 

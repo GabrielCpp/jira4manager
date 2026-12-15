@@ -201,6 +201,25 @@ impl<Q> KeptList<Q> {
         None
     }
 
+    pub fn page_to_goal(
+        &mut self,
+        generation: u64,
+        token: Option<&str>,
+        answer: PageAnswer,
+    ) -> Option<Paged> {
+        let goal = self
+            .lists()
+            .find(|list| list.generation == generation)
+            .and_then(PagedList::goal);
+        let paged = self.page(generation, token, answer)?;
+        if let Some(goal) = goal
+            && let Some(list) = self.lists_mut().find(|list| list.generation == generation)
+        {
+            list.hold_to(goal);
+        }
+        Some(paged)
+    }
+
     #[must_use]
     pub fn restart_landed(&self) -> bool {
         self.restart.as_ref().is_some_and(|restart| {

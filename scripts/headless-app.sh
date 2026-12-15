@@ -705,14 +705,18 @@ if fields["summary"] != "Smoke child" or (fields["parent"] or {}).get("key") != 
     exit 1
   fi
   click_id epic-add-existing
-  shows epic-add-existing-search epic-add-existing-option-CASE-14
-  timeout 20 "${xdo[@]}" type --delay 20 "ASE-14"
+  shows epic-add-existing-options
+  for _ in $(seq 1 40); do
+    timeout 20 "${xdo[@]}" key Down
+  done
   shows epic-add-existing-option-CASE-14
   sleep 1
   shot 02o9a-add-existing-picker
   timeout 20 "${xdo[@]}" key Return
-  shows --gone epic-add-existing-search
+  shows --gone epic-add-existing-option-CASE-14
   shows epic-child-CASE-14
+  timeout 20 "${xdo[@]}" key Escape
+  shows --gone epic-add-existing-picker
   attached=""
   for _ in $(seq 1 50); do
     attached="$(curl -s -m 5 -u ana.ruiz@acme-labs.test:fake-jira-token "http://127.0.0.1:18788/rest/api/3/issue/CASE-14?fields=parent")"

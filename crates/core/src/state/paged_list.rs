@@ -486,6 +486,17 @@ impl<Q> PagedList<Q> {
     }
 
     #[must_use]
+    pub fn goal(&self) -> Option<usize> {
+        match &self.phase {
+            Phase::Running {
+                left: Reach::Rows(left),
+                ..
+            } => Some(self.rows.len() + left),
+            _ => None,
+        }
+    }
+
+    #[must_use]
     pub fn joined(&self, key: &str) -> bool {
         self.joined.contains(key)
     }
