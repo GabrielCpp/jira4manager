@@ -30,9 +30,10 @@ pub use model::{
 };
 pub use port::{
     AssignableIn, BacklogSearch, BoardIssueQuery, CANDIDATE_FIELDS, CARD_FIELDS, CHILD_FIELDS,
-    CardList, EPIC_FIELDS, EPIC_ROW_FIELDS, IssueQuery, JiraApi, LABEL_PAGE_SIZE, LOOKUP_FIELDS,
-    ListScope, MEMBERSHIP_FIELDS, MOVE_LIMIT, PAGE_SIZE, PRIORITY_PAGE_SIZE, PROGRESS_FIELDS,
-    PortScope, ROW_FIELDS, Scope, SectionList, SectionQuery, SprintStates,
+    CardList, EPIC_FIELDS, EPIC_ROW_FIELDS, GO_TO_ISSUE_LIMIT, IssueQuery, JiraApi,
+    LABEL_PAGE_SIZE, LOOKUP_FIELDS, ListScope, MEMBERSHIP_FIELDS, MOVE_LIMIT, PAGE_SIZE,
+    PRIORITY_PAGE_SIZE, PROGRESS_FIELDS, PortScope, ROW_FIELDS, Scope, SectionList, SectionQuery,
+    SprintStates,
 };
 pub use queue::Queued;
 pub use text::words;

@@ -286,7 +286,8 @@ const OPEN: &str =
     "project = LARGE AND statusCategory != Done ORDER BY priority DESC, updated DESC";
 
 async fn open_page(fake: &FakeJira, token: Option<&str>) -> Result<SearchPage, JiraError> {
-    fake.search_jql(OPEN, &ROW_FIELDS, token).await
+    fake.search_jql(OPEN, &ROW_FIELDS, jira_api::PAGE_SIZE, token)
+        .await
 }
 
 async fn token_of_page_twelve(fake: &FakeJira) -> String {

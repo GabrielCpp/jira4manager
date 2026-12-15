@@ -10,7 +10,7 @@ use j4m_core::snapshot::{PaletteIntent, PaletteMode, PaletteView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
-use crate::views::option_list::{self, ListActions};
+use crate::views::option_list::{self, ListActions, Loading};
 use crate::widget::region;
 
 pub const PREFIX: &str = "palette";
@@ -27,10 +27,10 @@ pub const ACTIONS: ListActions = ListActions {
     choose_highlighted: Intent::Palette(PaletteIntent::ChooseHighlighted),
     choose: |token| Intent::Palette(PaletteIntent::Choose { token }),
     step: |down| Intent::Palette(PaletteIntent::Step { down }),
-    retry: Intent::Palette(PaletteIntent::Retry),
+    retry: None,
     close: Intent::Palette(PaletteIntent::Close),
     clear: None,
-    loading: option_list::loading_line,
+    loading: Loading::InBox,
 };
 
 pub fn bind_keys(cx: &mut App) {

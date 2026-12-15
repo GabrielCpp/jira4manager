@@ -261,11 +261,18 @@ pub struct ListRowView {
     pub group: Option<RowGroup>,
     pub issue: Option<IssueOption>,
     pub trailing: Option<Trailing>,
-    pub mark: Option<RowMark>,
+    pub busy: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListNote {
+    pub id: &'static str,
+    pub text: String,
+    pub kind: NoteKind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RowMark {
+pub enum NoteKind {
     Busy,
     Failed,
 }
@@ -300,7 +307,6 @@ pub enum PaletteIntent {
     Chord {
         mode: PaletteMode,
     },
-    Retry,
     Close,
     Search {
         text: String,
@@ -341,6 +347,7 @@ pub struct IssueOption {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct ListView {
     pub field: String,
     pub name: String,
@@ -356,6 +363,8 @@ pub struct ListView {
     pub spaces: Option<String>,
     pub footer: Option<ListFooter>,
     pub hint: String,
+    pub notes: Vec<ListNote>,
+    pub selects_highlight: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

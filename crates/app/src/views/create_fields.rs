@@ -16,7 +16,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 use crate::a11y;
 use crate::assets::lock_icon;
 use crate::strings;
-use crate::views::option_list::{self, ListActions};
+use crate::views::option_list::{self, ListActions, Loading};
 use crate::views::send;
 use crate::widget::{button, focus_stop, note, region, text_area, text_input, tick_glyph};
 
@@ -29,10 +29,10 @@ pub const LIST_ACTIONS: ListActions = ListActions {
     choose_highlighted: Intent::ChooseCreateListHighlight,
     choose: |token| Intent::ChooseCreateListRow { token },
     step: |down| Intent::MoveCreateListHighlight { down },
-    retry: Intent::RetryCreateList,
+    retry: Some(Intent::RetryCreateList),
     close: Intent::CloseCreateList,
     clear: Some(Intent::ClearCreateList),
-    loading: option_list::loading_line,
+    loading: Loading::Line,
 };
 
 #[derive(Clone)]

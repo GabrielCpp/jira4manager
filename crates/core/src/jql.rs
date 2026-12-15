@@ -8,10 +8,44 @@ use crate::state::value_filters::{LabelMode, Pill};
 pub use crate::state::value_filters::{Picks, ValueFilters, ValueKey};
 
 const ORDER: &str = "ORDER BY priority DESC, updated DESC";
+const NEWEST: &str = "ORDER BY updated DESC";
 const BOARD_ORDER: &str = "ORDER BY Rank ASC";
 const DONE_OFF: &str = "statusCategory != Done";
 const DONE_ON: &str = "(statusCategory != Done OR (statusCategory = Done AND updated >= -30d))";
 const DONE_RECENT: &str = "statusCategory = Done AND updated >= -30d";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaletteQuery {
+    pub project: String,
+    pub text: SearchText,
+}
+
+impl PaletteQuery {
+    #[must_use]
+    pub fn read(project: &str, typed: &str) -> Option<Self> {
+        Some(Self {
+            project: project.to_owned(),
+            text: SearchText::read(typed)?,
+        })
+    }
+
+    #[must_use]
+    pub fn jql(&self) -> String {
+        format!(
+            "project = {} AND {} {NEWEST}",
+            self.project,
+            self.text.clause()
+        )
+    }
+
+    #[must_use]
+    pub fn without_key(&self) -> Option<Self> {
+        Some(Self {
+            project: self.project.clone(),
+            text: keyless(Some(&self.text))?,
+        })
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListQuery {
@@ -249,6 +283,52 @@ mod tests {
 
     fn scope() -> Vec<String> {
         vec!["10001".to_string(), "10002".to_string()]
+    }
+
+    fn palette_jql(typed: &str) -> Option<String> {
+        PaletteQuery::read("CASE", typed).map(|query| query.jql())
+    }
+
+    #[test]
+    fn the_palettes_query_is_written_from_the_text_and_has_no_status_or_age() {
+        assert_eq!(
+            palette_jql("export tim").as_deref(),
+            Some("project = CASE AND text ~ \"export\" AND text ~ \"tim*\" ORDER BY updated DESC")
+        );
+        assert_eq!(
+            palette_jql("export tim ").as_deref(),
+            Some("project = CASE AND text ~ \"export\" AND text ~ \"tim\" ORDER BY updated DESC")
+        );
+        assert_eq!(
+            palette_jql("case-812").as_deref(),
+            Some(
+                "project = CASE AND (key = CASE-812 OR text ~ \"case\\\\-812*\") ORDER BY updated DESC"
+            )
+        );
+        assert_eq!(
+            PaletteQuery::read("CASE", "case-812")
+                .unwrap()
+                .without_key()
+                .map(|query| query.jql())
+                .as_deref(),
+            Some("project = CASE AND text ~ \"case\\\\-812*\" ORDER BY updated DESC")
+        );
+        assert!(
+            PaletteQuery::read("CASE", "export")
+                .unwrap()
+                .without_key()
+                .is_none()
+        );
+        assert!(palette_jql("café").unwrap().contains("text ~ \"café*\""));
+        assert!(
+            palette_jql("export \"times")
+                .unwrap()
+                .contains("text ~ \"\\\"times*\"")
+        );
+        assert!(palette_jql("CASE-8a").is_some());
+        for blank in ["\"", "\\", "(", "-", "   ", ""] {
+            assert_eq!(palette_jql(blank), None, "{blank:?}");
+        }
     }
 
     fn done_clause(on: bool) -> &'static str {

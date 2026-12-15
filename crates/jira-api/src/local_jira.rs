@@ -90,10 +90,11 @@ pub enum Call {
     RankIssues,
     IssueComments,
     SearchOpen,
+    SearchPalette,
 }
 
 impl Call {
-    pub const ALL: [Call; 39] = [
+    pub const ALL: [Call; 40] = [
         Call::Myself,
         Call::Projects,
         Call::CreatableTypes,
@@ -133,6 +134,7 @@ impl Call {
         Call::RankIssues,
         Call::IssueComments,
         Call::SearchOpen,
+        Call::SearchPalette,
     ];
 }
 
@@ -1164,13 +1166,14 @@ impl JiraApi for FakeJira {
         &self,
         jql: &str,
         fields: &[&str],
+        max_results: u32,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
         let fields: Vec<String> = fields.iter().map(|f| (*f).to_owned()).collect();
         let call = http::search_call(jql, &fields);
         let target = http::project_of(jql);
         self.typed_with_token(call, &target, jql, next_page_token, |w| {
-            w.search(jql, Some(PAGE_SIZE), &fields, next_page_token)
+            w.search(jql, Some(max_results), &fields, next_page_token)
         })
         .await
     }

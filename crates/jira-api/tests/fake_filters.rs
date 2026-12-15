@@ -297,6 +297,7 @@ async fn an_unknown_value_is_refused_on_every_list_and_only_candidates_count_as_
         .search_jql(
             "project = CASE AND text ~ \"candidate*\" ORDER BY priority DESC, updated DESC",
             &jira_api::ROW_FIELDS,
+            jira_api::PAGE_SIZE,
             None,
         )
         .await;
@@ -304,6 +305,7 @@ async fn an_unknown_value_is_refused_on_every_list_and_only_candidates_count_as_
         .search_jql(
             "project = CASE AND (key = CASE-1 OR text ~ \"x\") ORDER BY key ASC",
             &jira_api::ROW_FIELDS,
+            jira_api::PAGE_SIZE,
             None,
         )
         .await;

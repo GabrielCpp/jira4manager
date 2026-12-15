@@ -6,8 +6,11 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::{ActiveTheme as _, h_flex, v_flex};
-use j4m_core::snapshot::{IssueOption, ListRowView, ListView, RowGroup, RowMark, Trailing};
+use gpui_component::spinner::Spinner;
+use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
+use j4m_core::snapshot::{
+    IssueOption, ListNote, ListRowView, ListView, NoteKind, RowGroup, Trailing,
+};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
@@ -15,8 +18,8 @@ use crate::strings;
 use crate::views::shell::Shell;
 use crate::views::{SUMMARY_MIN_WIDTH, send};
 use crate::widget::{
-    ListStep, button, danger_text, highlight_frame, list_moves, note, popover_panel, quiet_text,
-    region, select_option, text_input, tick_glyph,
+    self, ListStep, button, danger_text, highlight_frame, list_moves, note, popover_panel,
+    quiet_text, region, select_option, text_input, tick_glyph,
 };
 
 pub struct ListActions {
@@ -24,15 +27,36 @@ pub struct ListActions {
     pub choose_highlighted: Intent,
     pub choose: fn(String) -> Intent,
     pub step: fn(bool) -> Intent,
-    pub retry: Intent,
+    pub retry: Option<Intent>,
     pub close: Intent,
     pub clear: Option<Intent>,
-    pub loading: fn(&str, &str, &App) -> Stateful<Div>,
+    pub loading: Loading,
 }
 
-#[must_use]
-pub fn loading_line(id: &str, label: &str, _: &App) -> Stateful<Div> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Loading {
+    Line,
+    InBox,
+}
+
+const SLOT: f32 = 16.;
+
+fn loading_line(id: &str, label: &str) -> Stateful<Div> {
     note(id, Role::Status, label)
+}
+
+fn loading_slot(id: &str, label: &str, on: bool, cx: &App) -> Div {
+    let slot = div().flex_none().w(px(SLOT)).h(px(SLOT));
+    if !on {
+        return slot;
+    }
+    slot.child(
+        region(id, label, Role::ProgressIndicator).child(
+            Spinner::new()
+                .with_size(Size::XSmall)
+                .color(cx.theme().muted_foreground),
+        ),
+    )
 }
 
 #[must_use]
@@ -229,22 +253,16 @@ fn option_row(
         }
         (None, None) => choice.text(&text),
     }
-    .selected(option.chosen)
+    .selected(option.chosen || (list.selects_highlight && option.highlighted))
     .tab_stop(false)
     .on_click(send(handle, choose.clone()));
     if role != Role::ListBoxOption {
         choice = choice.toggled(option.chosen);
     }
-    if option.mark == Some(RowMark::Busy) {
+    if option.busy {
         a11y::update(&id, |node| node.pending = true);
     }
     let mut body = v_flex().child(choice);
-    if option.mark == Some(RowMark::Failed) {
-        body = body.child(
-            button(&format!("{id}-retry"), strings::TRY_AGAIN)
-                .on_click(send(handle, actions.retry.clone())),
-        );
-    }
     if let Some(detail) = &option.detail {
         let click = Rc::clone(handle);
         let selector = format!("{id}-detail");
@@ -328,6 +346,15 @@ fn issue_line(id: &str, issue: &IssueOption, highlighted: bool, cx: &App) -> Div
         }))
 }
 
+fn note_line(prefix: &str, list_note: &ListNote, cx: &App) -> Stateful<Div> {
+    let id = format!("{prefix}-{}", list_note.id);
+    match list_note.kind {
+        NoteKind::Busy => widget::busy(note(&id, Role::Status, &list_note.text), &id, true)
+            .text_color(cx.theme().muted_foreground),
+        NoteKind::Failed => note(&id, Role::Alert, &list_note.text).text_color(danger_text(cx)),
+    }
+}
+
 fn group_header(prefix: &str, group: &RowGroup, cx: &App) -> Stateful<Div> {
     note(
         &format!("{prefix}-group-{}", group.id),
@@ -397,19 +424,42 @@ pub fn panel(
         .on_any_mouse_down(|_, window, _| window.prevent_default())
         .children(list.title.as_deref().map(|title| {
             note(&format!("{prefix}-title"), Role::Heading, title).font_weight(FontWeight::SEMIBOLD)
-        }))
-        .child(text_input(&search_id(prefix), &list.search_label, search));
-    if list.loading {
-        let id = format!("{prefix}-loading");
-        panel = panel.child((actions.loading)(&id, list.loading_label, cx));
+        }));
+    let loading_id = format!("{prefix}-loading");
+    let field = text_input(&search_id(prefix), &list.search_label, search);
+    panel = match actions.loading {
+        Loading::InBox => panel.child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(field))
+                .child(loading_slot(
+                    &loading_id,
+                    list.loading_label,
+                    list.loading,
+                    cx,
+                )),
+        ),
+        Loading::Line => {
+            let panel = panel.child(field);
+            if list.loading {
+                panel.child(loading_line(&loading_id, list.loading_label))
+            } else {
+                panel
+            }
+        }
+    };
+    for list_note in &list.notes {
+        panel = panel.child(note_line(prefix, list_note, cx));
     }
     if let Some(error) = &list.error {
-        panel = panel
-            .child(note(&format!("{prefix}-error"), Role::Alert, error).text_color(danger_text(cx)))
-            .child(
-                button(&retry_id(prefix), strings::TRY_AGAIN)
-                    .on_click(send(handle, actions.retry.clone())),
-            );
+        panel = panel.child(
+            note(&format!("{prefix}-error"), Role::Alert, error).text_color(danger_text(cx)),
+        );
+        if let Some(retry) = actions.retry.clone() {
+            panel = panel
+                .child(button(&retry_id(prefix), strings::TRY_AGAIN).on_click(send(handle, retry)));
+        }
     }
     if !list.rows.is_empty() {
         panel = panel.child(rows(list, prefix, actions, scroll, handle, cx));

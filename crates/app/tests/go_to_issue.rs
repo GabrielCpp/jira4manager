@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{Role, TestAppContext};
-use j4m_core::copy;
 use j4m_core::test_support::{MachineTime, budget_guard};
+use j4m_core::{PAUSE, copy};
 use jira_api::LOOKUP_FIELDS;
 use jira_api::local_jira::{Call, FakeJira};
 use jira_api::scenario::{self, add_issue};
@@ -20,6 +20,11 @@ const LOOKUP: &str = "palette-option-lookup";
 
 fn option(key: &str) -> String {
     format!("palette-option-{key}")
+}
+
+fn typed(ui: &mut Ui<'_>, text: &str) {
+    ui.type_text(text);
+    ui.advance(PAUSE);
 }
 
 fn results(ui: &mut Ui<'_>) -> Vec<String> {
@@ -143,7 +148,7 @@ fn part_of_a_summary_lists_the_issue_with_its_type_key_status_and_summary_and_en
     let mut ui = Ui::signed_in_with(cx, &fake);
     fake.clear_requests();
     ui.press(OPEN);
-    ui.type_text("ledger");
+    typed(&mut ui, "ledger");
     let row = ui.node(&option(&key));
     assert_eq!(row.role, Role::ListBoxOption);
     assert!(
@@ -166,7 +171,7 @@ fn an_exact_key_lists_first_in_any_case_without_a_request(cx: &mut TestAppContex
     let fake = FakeJira::mockup_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.press(OPEN);
-    ui.type_text("case-3");
+    typed(&mut ui, "case-3");
     assert_eq!(results(&mut ui)[0], option("CASE-3"));
     none(ui.find(LOOKUP));
     assert_eq!(reads(&fake), 0);
@@ -188,7 +193,7 @@ fn text_nothing_matches_and_no_complete_key_shows_nothing_matches_and_keeps_the_
         "CASE-8-1",
     ] {
         clear_search(&mut ui);
-        ui.type_text(text);
+        typed(&mut ui, text);
         assert_eq!(
             ui.label("palette-nothing"),
             copy::nothing_matches(text),
@@ -238,7 +243,7 @@ fn the_answer_replaces_the_looking_up_row_with_the_issue_and_enter_opens_it_over
     let rows = ui.rows();
     assert!(!rows.contains(&key));
     ui.press(OPEN);
-    ui.type_text(&key);
+    typed(&mut ui, &key);
     none(ui.find(LOOKUP));
     assert_eq!(results(&mut ui), [option(&key)]);
     ui.press("enter");
@@ -311,9 +316,10 @@ fn a_failed_lookup_names_the_status_and_try_again_asks_once_more(cx: &mut TestAp
     ui.type_text(&key);
     assert_eq!(ui.node(LOOKUP).label, copy::lookup_failed(&key, Some(503)));
     let retry = ui.node("palette-option-lookup-retry");
-    assert_eq!(retry.role, Role::Button);
+    assert_eq!(retry.role, Role::ListBoxOption);
     assert_eq!(retry.label, "Try again");
     ui.assert_unique_ids();
+    assert!(ui.has("palette-error"));
     ui.click("palette-option-lookup-retry");
     assert_eq!(reads(&fake), 2);
     none(ui.find(LOOKUP));
@@ -353,7 +359,7 @@ fn a_looked_up_issue_opens_over_a_board_that_has_no_card_for_it(cx: &mut TestApp
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     let key = add_issue(&fake, "CASE1", "Task", "Late arrival", "To Do");
     ui.press(OPEN);
-    ui.type_text(&key);
+    typed(&mut ui, &key);
     ui.press("enter");
     none(ui.find(DIALOG));
     assert_eq!(ui.pane_key().as_deref(), Some(key.as_str()));
@@ -369,7 +375,7 @@ fn a_key_of_another_sidebar_project_switches_to_its_issues_view_and_opens_the_pa
     let mut ui = Ui::signed_in_with(cx, &fake);
     assert_eq!(ui.current_projects(), ["CASE"]);
     ui.press(OPEN);
-    ui.type_text(&key);
+    typed(&mut ui, &key);
     assert!(ui.node(&option(&key)).label.ends_with(", CASE1"));
     ui.press("enter");
     none(ui.find(DIALOG));
@@ -385,7 +391,7 @@ fn esc_in_a_pane_opened_from_the_palette_returns_focus_to_the_row_that_held_it(
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.tab_to("issue-CASE-3");
     ui.press(OPEN);
-    ui.type_text("case-4");
+    typed(&mut ui, "case-4");
     ui.press("enter");
     assert_eq!(ui.pane_key().as_deref(), Some("CASE-4"));
     ui.press("escape");
@@ -400,7 +406,7 @@ fn esc_in_a_pane_opened_from_the_palette_returns_focus_to_the_filter_box(cx: &mu
     ui.focus_filter();
     let origin = ui.focused_id();
     ui.press(OPEN);
-    ui.type_text("case-4");
+    typed(&mut ui, "case-4");
     ui.press("enter");
     ui.press("escape");
     none(ui.find("issue-pane"));
@@ -429,7 +435,7 @@ fn esc_in_a_pane_opened_from_the_palette_returns_focus_to_the_board_card(cx: &mu
     let mut ui = signed_in_to_board(cx, &fake, "CASE1");
     ui.tab_to("card-CASE1-2");
     ui.press(OPEN);
-    ui.type_text("case1-3");
+    typed(&mut ui, "case1-3");
     ui.press("enter");
     assert_eq!(ui.pane_key().as_deref(), Some("CASE1-3"));
     ui.press("escape");
@@ -446,10 +452,164 @@ fn esc_in_a_pane_opened_from_the_palette_returns_focus_to_the_epics_row(cx: &mut
     let (origin, other) = (format!("epic-{}", rows[0]), rows[1].clone());
     ui.tab_to(&origin);
     ui.press(OPEN);
-    ui.type_text(&other);
+    typed(&mut ui, &other);
     ui.press("enter");
     assert!(ui.has("pane-header") || ui.has("epic-pane-header"));
     ui.press("escape");
     none(ui.find("pane-header"));
     assert_eq!(ui.focused_id().as_deref(), Some(origin.as_str()));
+}
+
+fn matching_world() -> (FakeJira, String) {
+    let fake = FakeJira::mockup_world();
+    let key = add_issue(
+        &fake,
+        "CASE",
+        "Bug",
+        "Export timeout on the claims report",
+        "To Do",
+    );
+    (fake, key)
+}
+
+#[gpui::test]
+fn the_box_stays_usable_and_says_it_is_busy_while_the_search_is_out(cx: &mut TestAppContext) {
+    let (fake, key) = matching_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    let held = fake.hold(Call::SearchPalette);
+    ui.press(OPEN);
+    let before = ui.bounds(SEARCH);
+    ui.cx.simulate_input("export");
+    ui.advance(PAUSE);
+    unsettled(&mut ui);
+    assert_eq!(ui.focused_id().as_deref(), Some(SEARCH));
+    assert_eq!(ui.palette_text(), "export");
+    assert!(ui.has("palette-loading"));
+    let line = ui.node("palette-option-search");
+    assert_eq!(line.role, Role::Status);
+    assert_eq!(line.label, copy::SEARCHING_JIRA);
+    assert!(line.pending);
+    none(ui.find(&option(&key)));
+    ui.cx.simulate_input("s");
+    unsettled(&mut ui);
+    assert_eq!(ui.palette_text(), "exports");
+    assert_eq!(ui.bounds(SEARCH), before);
+    ui.advance(PAUSE);
+    held.release();
+    ui.settle();
+    none(ui.find("palette-loading"));
+    none(ui.find("palette-option-search"));
+    assert_eq!(ui.bounds(SEARCH), before);
+}
+
+#[gpui::test]
+fn a_match_the_app_does_not_hold_lists_selected_and_enter_opens_its_pane(cx: &mut TestAppContext) {
+    let (fake, key) = matching_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.press(OPEN);
+    typed(&mut ui, "export tim");
+    assert!(results(&mut ui).contains(&option(&key)));
+    assert!(ui.node(&option(&key)).selected);
+    none(ui.find("palette-loading"));
+    ui.press("enter");
+    none(ui.find(DIALOG));
+    assert_eq!(ui.pane_key().as_deref(), Some(key.as_str()));
+}
+
+#[gpui::test]
+fn the_keys_row_and_the_matches_draw_together_and_try_again_is_an_option(cx: &mut TestAppContext) {
+    let (fake, mut ui, key) = arrived_later(cx);
+    let held = fake.hold_on(Call::ReadRow, &key);
+    ui.press(OPEN);
+    ui.cx.simulate_input(&key);
+    ui.advance(PAUSE);
+    unsettled(&mut ui);
+    assert!(ui.node(LOOKUP).pending);
+    none(ui.find("palette-option-search"));
+    held.release();
+    ui.settle();
+
+    let (fake, mut ui, key) = arrived_later(cx);
+    fake.refuse_next_on(Call::ReadRow, &key, 503);
+    ui.press(OPEN);
+    typed(&mut ui, &key);
+    assert_eq!(ui.node("palette-error").role, Role::Alert);
+    assert_eq!(
+        ui.node("palette-error").label,
+        copy::lookup_failed(&key, Some(503))
+    );
+    assert_eq!(ui.node(LOOKUP).label, copy::lookup_failed(&key, Some(503)));
+    assert_eq!(
+        ui.node("palette-option-lookup-retry").role,
+        Role::ListBoxOption
+    );
+    ui.cx.simulate_keystrokes("down");
+    ui.settle();
+    ui.press("enter");
+    assert_eq!(reads(&fake), 2);
+}
+
+#[gpui::test]
+fn nothing_matches_shows_the_text_and_enter_keeps_the_palette_open(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.press(OPEN);
+    for text in ["zzzqx", "\""] {
+        clear_search(&mut ui);
+        typed(&mut ui, text);
+        assert_eq!(ui.label("palette-nothing"), copy::nothing_matches(text));
+        none(ui.find("palette-options"));
+        ui.press("enter");
+        assert!(ui.has(DIALOG));
+    }
+}
+
+#[gpui::test]
+fn a_failed_search_is_tried_again_from_the_keyboard_and_by_a_click(cx: &mut TestAppContext) {
+    for by_click in [false, true] {
+        let (fake, key) = matching_world();
+        fake.refuse_next(Call::SearchPalette, 500);
+        let mut ui = Ui::signed_in_with(cx, &fake);
+        ui.press(OPEN);
+        typed(&mut ui, "export tim");
+        let error = ui.node("palette-search-error");
+        assert_eq!(error.role, Role::Alert);
+        assert_eq!(error.label, copy::search_failed(Some(500)));
+        let retry = ui.node("palette-option-search-retry");
+        assert_eq!(retry.label, "Try again");
+        assert!(retry.selected);
+        assert_eq!(retry.role, Role::ListBoxOption);
+        assert_eq!(ui.ids_of("palette-options", Role::Button).len(), 0);
+        ui.assert_unique_ids();
+        if by_click {
+            ui.click("palette-option-search-retry");
+        } else {
+            ui.press("enter");
+        }
+        assert_eq!(ui.focused_id().as_deref(), Some(SEARCH));
+        ui.settle();
+        none(ui.find("palette-search-error"));
+        assert!(results(&mut ui).contains(&option(&key)));
+    }
+}
+
+#[gpui::test]
+fn a_held_key_is_still_listed_and_opens_when_the_search_fails(cx: &mut TestAppContext) {
+    let fake = FakeJira::mockup_world();
+    fake.refuse_next(Call::SearchPalette, 500);
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.press(OPEN);
+    typed(&mut ui, "case-3");
+    assert_eq!(
+        ui.label("palette-search-error"),
+        copy::search_failed(Some(500))
+    );
+    assert_eq!(
+        results(&mut ui),
+        [option("CASE-3"), "palette-option-search-retry".to_owned()]
+    );
+    assert!(ui.node(&option("CASE-3")).selected);
+    ui.press("enter");
+    none(ui.find(DIALOG));
+    assert_eq!(ui.pane_key().as_deref(), Some("CASE-3"));
 }

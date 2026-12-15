@@ -37,7 +37,8 @@ empty-type=<project>:<type>, assignable-people=<project>:<others>:<page>, \
 phantom-person=<project>:<name>, people-page-fail=<project>:<page>, \
 picker-values=<project>, phantom-epic=<project>:<name>, \
 epics-read-fail=<project>:<times>, labels-read-fail=<project>:<times>, \
-priorities-read-fail=<project>:<times>, statuses-read-fail=<project>:<times>";
+priorities-read-fail=<project>:<times>, statuses-read-fail=<project>:<times>, \
+palette-search-fail=<project>:<word>";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -388,6 +389,26 @@ pub fn filter_unreadable(fake: &FakeJira, board: &str) -> Result<(), String> {
     })
 }
 
+fn one_word(name: &str, text: &str) -> Result<String, String> {
+    let mut found = crate::text::words(text);
+    match (found.next(), found.next()) {
+        (Some(word), None) => Ok(word),
+        _ => Err(format!("scenario {name} needs one word, not {text}")),
+    }
+}
+
+fn palette_search_fail(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let text = required(name, arg)?;
+    let (key, word) = text
+        .split_once(':')
+        .filter(|(key, word)| !key.is_empty() && !word.is_empty())
+        .ok_or_else(|| format!("scenario {name} needs <project>:<word>"))?;
+    let key = project(fake, name, Some(key))?.to_owned();
+    let word = one_word(name, word)?;
+    fake.with_world(|world| world.add_palette_fault(&key, &word));
+    Ok(())
+}
+
 fn section_filter_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
     let text = required(name, arg)?;
     let parts_wanted = match name {
@@ -415,13 +436,7 @@ fn section_filter_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Res
                 })?,
         )
     };
-    let word = || {
-        let mut found = crate::text::words(parts[2]);
-        match (found.next(), found.next()) {
-            (Some(word), None) => Ok(word),
-            _ => Err(format!("scenario {name} needs one word, not {}", parts[2])),
-        }
-    };
+    let word = || one_word(name, parts[2]);
     let fail = |error: String| format!("scenario {name}: {error}");
     match name {
         "section-matches" => {
@@ -3291,6 +3306,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "move-limited" | "move-fail" => move_setting(fake, name, arg)?,
         "comments" | "comments-refused" | "comments-delay" => comment_setting(fake, name, arg)?,
         "lookup-delay" => lookup_delay(fake, name, arg)?,
+        "palette-search-fail" => palette_search_fail(fake, name, arg)?,
         "large-project" => large_setting(fake, name, arg)?,
         "large-picks" => large_picks(fake, required(name, arg)?),
         listed if is_section_setting(listed) => epics_setting(fake, name, arg)?,

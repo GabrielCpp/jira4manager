@@ -303,9 +303,12 @@ impl JiraApi for ExtendedJira {
         &self,
         jql: &str,
         fields: &[&str],
+        max_results: u32,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
-        self.inner.search_jql(jql, fields, next_page_token).await
+        self.inner
+            .search_jql(jql, fields, max_results, next_page_token)
+            .await
     }
 
     async fn read_status(&self, key: &str) -> Result<IssueStatus, JiraError> {

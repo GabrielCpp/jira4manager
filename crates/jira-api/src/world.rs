@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 use crate::local_jira::jql::{self, Field, JqlError, Order, OrderField, Query};
 use crate::model::Person;
-use crate::port::MOVE_LIMIT;
+use crate::port::{GO_TO_ISSUE_LIMIT, MOVE_LIMIT};
 use crate::text::words;
 use crate::time::{civil_from_days, days_from_civil};
 
@@ -936,6 +936,13 @@ pub enum TextAnswer {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct PaletteFault {
+    project: String,
+    word: String,
+    spent: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct TextFault {
     project: String,
     section: Option<FakeSection>,
@@ -1320,6 +1327,7 @@ pub struct World {
     failed_pages: BTreeMap<usize, BTreeSet<String>>,
     section_faults: Vec<SectionFault>,
     text_faults: Vec<TextFault>,
+    palette_faults: Vec<PaletteFault>,
     unreadable_filters: BTreeSet<u32>,
     filter_faults: Vec<FilterFault>,
     people_faults: Vec<PeopleFault>,
@@ -1361,6 +1369,13 @@ fn screen_fields(kind: ScreenKind) -> Value {
 
 fn text_of(value: &Value) -> Option<&str> {
     value.as_str()
+}
+
+fn typed_words(query: &Query) -> BTreeSet<String> {
+    leaves_of(query, Field::Text)
+        .flat_map(|filter| &filter.values)
+        .flat_map(|value| words(value))
+        .collect()
 }
 
 fn leaves_of(query: &Query, field: Field) -> impl Iterator<Item = &jql::Filter> {
@@ -2653,6 +2668,7 @@ impl World {
     ) -> Outcome {
         let (query, hits) = self.found(text)?;
         self.refuse_unknown(&query)?;
+        self.meet_palette_fault(&query, max_results)?;
         self.meet_epic_read_fault(&query, next_page_token)?;
         self.meet_group_search(&query, next_page_token)?;
         if let Some(section) = self.fallback_section(&query) {
@@ -2768,16 +2784,49 @@ impl World {
         });
     }
 
+    pub fn add_palette_fault(&mut self, project: &str, word: &str) {
+        self.palette_faults.push(PaletteFault {
+            project: project.to_owned(),
+            word: word.to_lowercase(),
+            spent: false,
+        });
+    }
+
+    fn meet_palette_fault(
+        &mut self,
+        query: &Query,
+        max_results: Option<u32>,
+    ) -> Result<(), Refusal> {
+        if max_results != Some(GO_TO_ISSUE_LIMIT)
+            || leaves_of(query, Field::IssueType).next().is_some()
+        {
+            return Ok(());
+        }
+        let Some(project) = single(query, Field::Project) else {
+            return Ok(());
+        };
+        let typed = typed_words(query);
+        let met = self.palette_faults.iter_mut().find(|fault| {
+            !fault.spent
+                && fault.project.eq_ignore_ascii_case(&project)
+                && typed.contains(&fault.word)
+        });
+        match met {
+            Some(fault) => {
+                fault.spent = true;
+                Err(Refusal::empty(500))
+            }
+            None => Ok(()),
+        }
+    }
+
     fn meet_text_fault(
         &self,
         section: Option<FakeSection>,
         project: Option<&str>,
         query: &Query,
     ) -> Result<(), Refusal> {
-        let typed: BTreeSet<String> = leaves_of(query, Field::Text)
-            .flat_map(|filter| &filter.values)
-            .flat_map(|value| words(value))
-            .collect();
+        let typed = typed_words(query);
         for fault in &self.text_faults {
             let here = match section {
                 Some(_) => fault.section == section,

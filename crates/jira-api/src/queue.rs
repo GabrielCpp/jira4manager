@@ -263,10 +263,13 @@ impl JiraApi for Queued {
         &self,
         jql: &str,
         fields: &[&str],
+        max_results: u32,
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
         let _turn = self.turn().await;
-        self.inner.search_jql(jql, fields, next_page_token).await
+        self.inner
+            .search_jql(jql, fields, max_results, next_page_token)
+            .await
     }
 
     async fn read_issue(&self, key: &str) -> Result<IssueDetail, JiraError> {
