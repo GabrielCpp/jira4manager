@@ -111,13 +111,6 @@ pub enum PickOwner {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Candidates {
-    pub rows: Vec<IssueRow>,
-    pub more: bool,
-    pub type_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NewRow {
     Epic,
     Child { epic: String },
@@ -291,12 +284,11 @@ pub enum Msg {
         types: Vec<IssueType>,
         standard: Vec<String>,
     },
-    CandidatesLoaded {
+    CandidateTypesRead {
         epoch: u64,
         project: String,
-        epic: String,
         serial: u64,
-        result: Result<Candidates, JiraError>,
+        result: Result<Vec<String>, JiraError>,
     },
     AttachSent {
         epoch: u64,
@@ -461,7 +453,7 @@ impl Msg {
             result: Err(error),
             ..
         }
-        | Self::CandidatesLoaded {
+        | Self::CandidateTypesRead {
             epoch,
             result: Err(error),
             ..
@@ -622,7 +614,7 @@ impl Msg {
             | Self::ProgressCounted { .. }
             | Self::NewRowRead { .. }
             | Self::IssueLookedUp { .. }
-            | Self::CandidatesLoaded { .. }
+            | Self::CandidateTypesRead { .. }
             | Self::AttachSent { .. }
             | Self::MembershipRead { .. }
             | Self::ParentCleared { .. }
@@ -887,14 +879,11 @@ pub enum Cmd {
         serial: u64,
         keys: Vec<String>,
     },
-    LoadCandidates {
+    ReadCandidateTypes {
         epoch: u64,
         project: String,
         project_id: String,
-        epic: String,
         serial: u64,
-        type_ids: Option<Vec<String>>,
-        excluded: Vec<String>,
     },
     AttachChild {
         epoch: u64,
@@ -956,7 +945,7 @@ impl Cmd {
             | Self::CountProgress { .. }
             | Self::ReadNewRow { .. }
             | Self::LoadChildScreens { .. }
-            | Self::LoadCandidates { .. }
+            | Self::ReadCandidateTypes { .. }
             | Self::AttachChild { .. }
             | Self::ReadMembership { .. }
             | Self::ClearParent { .. }
@@ -1260,7 +1249,7 @@ impl AppModel {
             backlog @ (Msg::BacklogListed { .. }
             | Msg::BacklogSprintsRead { .. }
             | Msg::BacklogLoaded { .. }) => self.backlog_answered(backlog),
-            attach @ (Msg::CandidatesLoaded { .. }
+            attach @ (Msg::CandidateTypesRead { .. }
             | Msg::AttachSent { .. }
             | Msg::MembershipRead { .. }) => self.attach_answered(attach),
             removal @ (Msg::ParentCleared { .. } | Msg::RemovalRead { .. }) => {
@@ -1739,11 +1728,10 @@ impl AppModel {
             | Intent::OpenCreatedChild { .. }) => self.epics_intent(intent),
             Intent::Board(intent) => self.board_intent(intent),
             intent @ (Intent::OpenAttachPicker
-            | Intent::SetAttachSearch { .. }
             | Intent::MoveAttachHighlight { .. }
+            | Intent::HighlightCandidate { .. }
             | Intent::ChooseAttachHighlight
             | Intent::ChooseAttachRow { .. }
-            | Intent::RetryAttachPicker
             | Intent::CloseAttachPicker) => self.attach_intent(intent),
             Intent::RemoveChild { key, keyboard } => self.remove_child(&key, keyboard),
             Intent::OpenRowEpic { row, epic } => self.open_row_epic(&row, &epic),

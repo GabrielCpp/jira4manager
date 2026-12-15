@@ -3,7 +3,7 @@
 use jira_api::local_jira::{Call, FakeJira};
 use jira_api::scenario;
 use jira_api::world::World;
-use jira_api::{IssueQuery, ListScope};
+use jira_api::{IssueQuery, IssueRow, JiraApi, JiraError, ListScope};
 use serde_json::Value;
 
 pub fn site(specs: &[&str]) -> FakeJira {
@@ -138,4 +138,27 @@ pub fn assert_no_key_twice(world: &World) {
     all.sort();
     all.dedup();
     assert_eq!(all.len(), held, "a key is held twice");
+}
+
+pub async fn chain(fake: &FakeJira, query: &IssueQuery) -> Vec<IssueRow> {
+    let mut rows = Vec::new();
+    let mut token: Option<String> = None;
+    loop {
+        let answer = fake.search_page(query, token.as_deref()).await.unwrap();
+        rows.extend(answer.issues);
+        token = answer.next_page_token;
+        if token.is_none() {
+            return rows;
+        }
+    }
+}
+
+pub fn failed(error: &JiraError) -> Option<u16> {
+    error.status_code()
+}
+
+pub async fn first_page_twice(fake: &FakeJira, query: &IssueQuery) -> (Option<u16>, usize) {
+    let refused = fake.search_page(query, None).await.unwrap_err();
+    let answered = fake.search_page(query, None).await.unwrap();
+    (failed(&refused), answered.issues.len())
 }

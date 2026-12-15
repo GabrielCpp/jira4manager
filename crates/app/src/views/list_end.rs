@@ -14,7 +14,7 @@ use crate::views::list_states::{self, Failure};
 use crate::views::send;
 use crate::widget::{button, note};
 
-const LISTS: [ListId; 8] = [
+const LISTS: [ListId; 9] = [
     ListId::Issues(ListKind::Open),
     ListId::Issues(ListKind::Done),
     ListId::Epics(ListKind::Open),
@@ -23,6 +23,7 @@ const LISTS: [ListId; 8] = [
     ListId::Board,
     ListId::Section(SectionKey::Backlog),
     ListId::KanbanBacklog,
+    ListId::AddExisting,
 ];
 
 #[must_use]
@@ -35,6 +36,7 @@ pub fn prefix(list: ListId) -> String {
         ListId::Section(SectionKey::Sprint(id)) => format!("backlog-sprint-{id}"),
         ListId::Section(SectionKey::Backlog) => "backlog-section".to_owned(),
         ListId::KanbanBacklog => "backlog-list".to_owned(),
+        ListId::AddExisting => "epic-add-existing".to_owned(),
     }
 }
 
@@ -50,6 +52,7 @@ pub fn loading_id(list: ListId) -> String {
 pub fn loading_text(list: ListId) -> &'static str {
     match list {
         ListId::Issues(_) => copy::LOADING_MORE_ISSUES,
+        ListId::AddExisting => copy::LOADING_ISSUES,
         ListId::Epics(ListKind::Open) => strings::LOADING_EPICS,
         ListId::Epics(ListKind::Done) => strings::LOADING_DONE_EPICS,
         ListId::Children => strings::LOADING_CHILDREN,
@@ -154,7 +157,7 @@ fn end_line() -> gpui::Div {
     h_flex().pt_1().gap_2().flex_wrap().items_center()
 }
 
-fn has_button(end: &ListEndView) -> bool {
+pub fn has_button(end: &ListEndView) -> bool {
     match end.end {
         ListEnd::More { .. } | ListEnd::PageFailed { .. } => true,
         ListEnd::Loading => is_board_list(end.list),

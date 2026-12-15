@@ -3,7 +3,7 @@
 
 mod support;
 
-use support::site;
+use support::{chain, failed, first_page_twice, site};
 
 use jira_api::local_jira::{FakeGroup, FakeJira};
 use jira_api::scenario;
@@ -35,19 +35,6 @@ async fn page(
     fake.search_page(query, token).await
 }
 
-async fn chain(fake: &FakeJira, query: &IssueQuery) -> Vec<IssueRow> {
-    let mut rows = Vec::new();
-    let mut token: Option<String> = None;
-    loop {
-        let answer = page(fake, query, token.as_deref()).await.unwrap();
-        rows.extend(answer.issues);
-        token = answer.next_page_token;
-        if token.is_none() {
-            return rows;
-        }
-    }
-}
-
 async fn token_of_page(fake: &FakeJira, query: &IssueQuery, number: usize) -> String {
     let mut token: Option<String> = None;
     for _ in 1..number {
@@ -70,10 +57,6 @@ fn category(row: &IssueRow) -> String {
 
 fn done_in(rows: &[IssueRow]) -> usize {
     rows.iter().filter(|row| category(row) == "done").count()
-}
-
-fn failed(error: &JiraError) -> Option<u16> {
-    error.status_code()
 }
 
 async fn intake(fake: &FakeJira) -> String {
@@ -157,11 +140,7 @@ async fn page_one_fails_once_and_the_next_ask_answers() {
     scenario::apply(&fake, "open-epics-page-fail=CASE:1").unwrap();
     let query = rows_query(&fake, PortScope::OpenEpicRows);
 
-    let refused = page(&fake, &query, None).await.unwrap_err();
-    let answered = page(&fake, &query, None).await.unwrap();
-
-    assert_eq!(failed(&refused), Some(500));
-    assert_eq!(answered.issues.len(), 100);
+    assert_eq!(first_page_twice(&fake, &query).await, (Some(500), 100));
 }
 
 #[tokio::test]

@@ -10,7 +10,12 @@ use crate::views::issue_list::OVERDRAW;
 
 #[must_use]
 pub fn list() -> ListState {
-    ListState::new(0, ListAlignment::Top, OVERDRAW)
+    list_with(OVERDRAW)
+}
+
+#[must_use]
+pub fn list_with(overdraw: Pixels) -> ListState {
+    ListState::new(0, ListAlignment::Top, overdraw)
 }
 
 pub fn sync(rows: &ListState, count: usize, hint: Pixels) {

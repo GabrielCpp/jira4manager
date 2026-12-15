@@ -932,6 +932,7 @@ fn assert_session_ended_and_lists_stopped(cmds: &[Cmd]) {
             Cmd::StopIssues { .. },
             Cmd::StopList { .. },
             Cmd::StopList { .. },
+            Cmd::StopList { .. },
             Cmd::StopList { .. }
         ]
     ));
@@ -959,6 +960,7 @@ fn a_401_in_a_persisted_session_removes_the_rejected_token_once() {
                 ..
             },
             Cmd::StopIssues { .. },
+            Cmd::StopList { .. },
             Cmd::StopList { .. },
             Cmd::StopList { .. },
             Cmd::StopList { .. }

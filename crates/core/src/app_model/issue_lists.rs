@@ -1,5 +1,6 @@
 use jira_api::{AllowedValue, IssueType};
 
+use super::attach::Landing;
 use super::list_end::{added, end_view, page_cmds};
 use super::{AppModel, Cmd, Msg, PageQuery, Place, timer};
 use crate::copy;
@@ -127,6 +128,23 @@ impl AppModel {
                 result,
             ),
             Msg::ListPage {
+                list: ListId::AddExisting,
+                epoch,
+                project,
+                generation,
+                asked,
+                token,
+                result,
+            } => self.candidates_page(
+                (epoch, &project),
+                Landing {
+                    generation,
+                    asked,
+                    token: token.as_deref(),
+                    result,
+                },
+            ),
+            Msg::ListPage {
                 list,
                 epoch,
                 project,
@@ -157,6 +175,9 @@ impl AppModel {
             Intent::LoadMore {
                 list: ListId::Children,
             } => self.press_children_end(),
+            Intent::LoadMore {
+                list: ListId::AddExisting,
+            } => self.press_candidates_end(),
             Intent::LoadMore {
                 list: list @ (ListId::Board | ListId::Section(_) | ListId::KanbanBacklog),
             } => self.press_board_end(*list),

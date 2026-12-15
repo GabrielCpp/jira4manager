@@ -69,6 +69,7 @@ pub struct Btn {
     mark: Option<SharedString>,
     bare: bool,
     height: Option<Pixels>,
+    place: Option<(usize, usize)>,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
     body: Option<AnyElement>,
     suffix: Option<AnyElement>,
@@ -99,6 +100,7 @@ fn base_button(id: &str, label: &str, variant: Variant, role: Role) -> Btn {
         mark: None,
         bare: false,
         height: None,
+        place: None,
         highlights: Vec::new(),
         body: None,
         suffix: None,
@@ -368,6 +370,12 @@ impl Btn {
     }
 
     #[must_use]
+    pub fn place(mut self, position: usize, size: usize) -> Self {
+        self.place = Some((position, size));
+        self
+    }
+
+    #[must_use]
     pub fn tab_stop(mut self, tab_stop: bool) -> Self {
         self.tab_stop = tab_stop;
         self
@@ -495,6 +503,16 @@ impl Btn {
     }
 }
 
+fn in_set(button: Button, place: Option<(usize, usize)>) -> Button {
+    let Some((position, size)) = place else {
+        return button;
+    };
+    Aria(button)
+        .aria_position_in_set(position)
+        .aria_size_of_set(size)
+        .0
+}
+
 fn entered(event: &ClickEvent) -> bool {
     matches!(event, ClickEvent::Keyboard(key) if key.button == KeyboardButton::Enter)
 }
@@ -502,7 +520,8 @@ fn entered(event: &ClickEvent) -> bool {
 impl RenderOnce for Btn {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let target = self.target.take();
-        let button = self.control(window, cx);
+        let place = self.place;
+        let button = in_set(self.control(window, cx), place);
         match target {
             Some(url) => v_flex()
                 .child(button)

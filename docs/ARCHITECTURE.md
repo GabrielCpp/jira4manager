@@ -384,8 +384,10 @@ Below 800 px the top bar's New epic shows its icon alone.
 Focus returns to the control that opened the dialog.
 When that control is gone, focus goes to the new row, unless the manager moved focus first.
 Add existing sits beside New child issue, and its picker lists the open level 0 issues of the project outside the epic.
-The search asks `issuetype in (<level 0 ids>) AND statusCategory != Done` by key, and stops when it holds 1,001 candidates.
-It leaves out each issue with a parent write running.
+The search asks `issuetype in (<level 0 ids>) AND statusCategory != Done` by key, in pages of 100.
+Each press of the picker stops at 1,000 candidates, and Load more reads the next 1,000.
+It leaves out each issue with a parent write running and each child of the epic.
+A pick leaves the picker open, so the manager adds the next issue from the same list.
 A pick sends `PUT /rest/api/3/issue/{key}` with `fields.parent.key` alone, and a 204 makes core read `parent,status,updated` back.
 The attach shares the property save registry with the Epic row, so the issue's row, its pane and the Epic filter show the new epic at once.
 `shift_member` is the one place that moves an issue between epics on screen, in the shown children and in both epic counts.

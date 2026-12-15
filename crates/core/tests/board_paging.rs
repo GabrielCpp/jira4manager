@@ -186,17 +186,6 @@ fn column_names(harness: &CoreHarness) -> Vec<String> {
         .collect()
 }
 
-fn key_of(fake: &FakeJira, summary: &str) -> String {
-    fake.with_world(|world| {
-        world
-            .issues
-            .iter()
-            .find(|issue| issue.summary == summary)
-            .map(|issue| issue.key.clone())
-    })
-    .unwrap_or_else(|| panic!("no issue {summary}"))
-}
-
 fn opened_first_run(flavour: Flavour, fake: &FakeJira) -> CoreHarness {
     let harness = board_ready(fake, flavour.project());
     show_board(&harness);
@@ -304,7 +293,7 @@ fn a_filter_over_a_cut_off_board_counts_what_is_loaded_with_a_plus_and_sends_not
         let fake = flavour.world(2_300);
         let marked = [1, 2, 3];
         for at in marked {
-            let key = key_of(&fake, &flavour.summary(at));
+            let key = scenario::key_of(&fake, &flavour.summary(at));
             edit_issue_record(&fake, &key, |issue| {
                 issue.summary = format!("Marked {at}");
             });
@@ -437,7 +426,7 @@ fn the_last_page_of_a_press_drops_the_end_the_button_and_the_plus_and_names_the_
     for flavour in FLAVOURS {
         for total in [2_000, 1_300] {
             let (fake, harness) = cut_off(flavour, total);
-            let first_added = key_of(&fake, &flavour.summary(RUN + 1));
+            let first_added = scenario::key_of(&fake, &flavour.summary(RUN + 1));
 
             load_more(&harness);
             reach(&harness, None);
@@ -534,7 +523,7 @@ fn a_page_asked_before_a_card_moves_to_in_review_does_not_bring_it_back_to_to_do
     let page = flavour.held_pages(&fake, 2..=2).remove(0);
     show_board(&harness);
     await_sent(&harness, flavour.call(), 2);
-    let key = key_of(&fake, &flavour.summary(1));
+    let key = scenario::key_of(&fake, &flavour.summary(1));
     open_board_card(&harness, &key);
     harness.advance(std::time::Duration::from_secs(3));
     harness.settle();
@@ -544,7 +533,7 @@ fn a_page_asked_before_a_card_moves_to_in_review_does_not_bring_it_back_to_to_do
     harness.settle_until(|_| column_keys(&harness, "In Review").contains(&key));
     harness.settle();
     edit_issue_record(&fake, &key, |issue| "To Do".clone_into(&mut issue.status));
-    let later = key_of(&fake, &flavour.summary(150));
+    let later = scenario::key_of(&fake, &flavour.summary(150));
     fake.with_world(|world| world.rank_before(&key, &later));
     page.release();
     reach(&harness, Some(more(RUN + PAGE - 1)));
@@ -767,7 +756,7 @@ fn a_whole_board_that_refreshes_draws_no_end_while_its_first_page_is_held() {
 fn the_first_page_of_a_refresh_replaces_the_list_and_ends_at_a_thousand() {
     for flavour in FLAVOURS {
         let fake = flavour.world(2_300);
-        let key = key_of(&fake, &flavour.summary(1));
+        let key = scenario::key_of(&fake, &flavour.summary(1));
         let (_, harness) = {
             let harness = opened_first_run(flavour, &fake);
             load_more(&harness);

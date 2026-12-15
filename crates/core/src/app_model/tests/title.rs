@@ -588,7 +588,7 @@ fn a_401_on_the_edit_or_the_read_back_ends_the_session_without_a_toast() {
     sent(&mut on_edit, "A-1", Err(refused()));
     read_back(&mut on_read, "A-1", Err(refused()));
 
-    for model in [on_edit, on_read] {
+    for model in [Box::new(on_edit), Box::new(on_read)] {
         let snapshot = model.snapshot();
         assert!(matches!(snapshot.screen, Screen::SignIn(_)));
         assert_eq!(snapshot.message, None);

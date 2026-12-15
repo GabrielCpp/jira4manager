@@ -237,7 +237,7 @@ impl AppModel {
                     replay_kept(&self.kept, result, asked);
                 }
             }
-            ListId::Issues(_) | ListId::Epics(_) | ListId::Children => {}
+            ListId::Issues(_) | ListId::Epics(_) | ListId::Children | ListId::AddExisting => {}
         }
     }
 

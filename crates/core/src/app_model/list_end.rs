@@ -1,47 +1,56 @@
 use super::{Cmd, PageQuery};
 use crate::copy::{self, ListPlace};
 use crate::snapshot::{Added, ListEnd, ListEndView, ListId};
+use crate::state::attach::{AttachPicker, CandidateTypes};
 use crate::state::board_query::BoardQuery;
 use crate::state::kept_list::KeptList;
-use crate::state::paged_list::{Ask, Phase};
+use crate::state::paged_list::{Ask, PagedList, Phase};
+
+fn busy(line: String) -> ListEnd {
+    ListEnd::More {
+        line,
+        name: copy::LOADING.to_owned(),
+        busy: true,
+    }
+}
+
+fn page_failed(rows: usize) -> ListEnd {
+    ListEnd::PageFailed {
+        line: copy::page_failed_line(rows),
+        name: copy::TRY_AGAIN.to_owned(),
+    }
+}
+
+fn page_end<Q>(
+    shown: &PagedList<Q>,
+    rows: usize,
+    load_more: impl FnOnce(usize) -> String,
+) -> Option<ListEnd> {
+    Some(match &shown.phase {
+        Phase::Running { .. } if rows == 0 || shown.awaits_first_page() => ListEnd::Loading,
+        Phase::Running { .. } => busy(copy::cut_off_line(rows)),
+        Phase::CutOff { .. } => ListEnd::More {
+            line: copy::cut_off_line(rows),
+            name: load_more(rows),
+            busy: false,
+        },
+        Phase::PageFailed { .. } => page_failed(rows),
+        Phase::FailedEmpty { .. } => page_failed(0),
+        Phase::Whole => return None,
+    })
+}
 
 pub(super) fn end_view<Q>(list: ListId, kept: &KeptList<Q>) -> Option<ListEndView> {
     if kept.restart.is_some() {
         return None;
     }
     let shown = &kept.shown;
-    let rows = shown.rows.len();
-    let end = match &shown.phase {
-        Phase::Running { .. } if rows == 0 || shown.awaits_first_page() => ListEnd::Loading,
-        Phase::Running { .. } => ListEnd::More {
-            line: copy::cut_off_line(rows),
-            name: copy::LOADING.to_owned(),
-            busy: true,
-        },
-        Phase::CutOff { .. } => ListEnd::More {
-            line: copy::cut_off_line(rows),
-            name: copy::load_more_name(rows),
-            busy: false,
-        },
-        Phase::PageFailed { .. } => ListEnd::PageFailed {
-            line: copy::page_failed_line(rows),
+    let end = match (&shown.phase, list) {
+        (Phase::FailedEmpty { line }, ListId::Issues(_)) => ListEnd::Unreadable {
+            line: line.clone(),
             name: copy::TRY_AGAIN.to_owned(),
         },
-        Phase::FailedEmpty { line } => match list {
-            ListId::Issues(_) => ListEnd::Unreadable {
-                line: line.clone(),
-                name: copy::TRY_AGAIN.to_owned(),
-            },
-            ListId::Epics(_)
-            | ListId::Children
-            | ListId::Board
-            | ListId::Section(_)
-            | ListId::KanbanBacklog => ListEnd::PageFailed {
-                line: copy::page_failed_line(0),
-                name: copy::TRY_AGAIN.to_owned(),
-            },
-        },
-        Phase::Whole => return None,
+        _ => page_end(shown, shown.rows.len(), copy::load_more_name)?,
     };
     Some(ListEndView { list, end })
 }
@@ -61,11 +70,6 @@ pub(super) fn board_end(
     let failure = || ListEnd::PageFailed {
         line: copy::page_failed_line(shown),
         name: copy::try_again_in(place, shown),
-    };
-    let busy = |line: String| ListEnd::More {
-        line,
-        name: copy::LOADING.to_owned(),
-        busy: true,
     };
     let end = if kept.restart.is_some() {
         if failed {
@@ -90,6 +94,25 @@ pub(super) fn board_end(
             },
             Phase::Whole | Phase::PageFailed { .. } | Phase::FailedEmpty { .. } => return None,
         }
+    };
+    Some(ListEndView { list, end })
+}
+
+pub(super) fn candidates_end(picker: &AttachPicker, drawn: usize) -> Option<ListEndView> {
+    let list = ListId::AddExisting;
+    let end = match (&picker.types, &picker.list) {
+        (CandidateTypes::Failed, _) => page_failed(0),
+        (CandidateTypes::Asking | CandidateTypes::Known(_), None) => ListEnd::Loading,
+        (_, Some(kept)) if kept.restart.is_some() => {
+            if kept.shown.is_whole() {
+                return None;
+            }
+            busy(copy::cut_off_line(drawn))
+        }
+        (_, Some(kept)) if kept.refresh_failed => page_failed(drawn),
+        (_, Some(kept)) => page_end(&kept.shown, drawn, |rows| {
+            copy::load_more_in(ListPlace::AddExisting, rows)
+        })?,
     };
     Some(ListEndView { list, end })
 }

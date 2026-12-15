@@ -536,6 +536,7 @@ impl FakeJira {
             FakeGroup::OpenEpics => Call::SearchEpicRows,
             FakeGroup::DoneEpics => Call::SearchDoneEpics,
             FakeGroup::Children => Call::SearchChildren,
+            FakeGroup::Candidates => Call::SearchCandidates,
         };
         self.lock().holds.push(Hold {
             call,
@@ -708,6 +709,7 @@ impl FakeJira {
                             | Call::SearchEpicRows
                             | Call::SearchDoneEpics
                             | Call::SearchChildren
+                            | Call::SearchCandidates
                     )
                 })
                 .and_then(|_| state.world.group_search(detail, token));

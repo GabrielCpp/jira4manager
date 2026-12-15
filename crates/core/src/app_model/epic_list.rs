@@ -93,7 +93,11 @@ impl AppModel {
         }
         match intent {
             Intent::ShowView { view } => self.choose_view(view),
-            Intent::Refresh => self.refresh_view(),
+            Intent::Refresh => {
+                let mut cmds = self.refresh_view();
+                cmds.extend(self.refresh_candidates());
+                cmds
+            }
             Intent::RetryEpicProgress => self.retry_epic_progress(),
             Intent::SelectEpic { key } => self.select_epic(&key),
             Intent::ToggleShowDone => self.toggle_epics_done(),
@@ -450,6 +454,7 @@ impl AppModel {
             ListId::Epics(ListKind::Open),
             ListId::Epics(ListKind::Done),
             ListId::Children,
+            ListId::AddExisting,
         ]
         .into_iter()
         .map(|list| Cmd::StopList { list })
@@ -722,7 +727,7 @@ impl AppModel {
         }
     }
 
-    fn live_epics(&mut self) -> Option<(&mut Activity, &mut EpicsMemory)> {
+    pub(super) fn live_epics(&mut self) -> Option<(&mut Activity, &mut EpicsMemory)> {
         self.live_load().map(|live| (live.activity, live.memory))
     }
 
@@ -1122,9 +1127,11 @@ impl AppModel {
                 self.epics_list_page(kind, project, (generation, asked), token, result)
             }
             ListId::Children => self.children_page((generation, asked), token, result),
-            ListId::Issues(_) | ListId::Board | ListId::Section(_) | ListId::KanbanBacklog => {
-                Vec::new()
-            }
+            ListId::Issues(_)
+            | ListId::AddExisting
+            | ListId::Board
+            | ListId::Section(_)
+            | ListId::KanbanBacklog => Vec::new(),
         }
     }
 
@@ -1278,10 +1285,15 @@ impl AppModel {
                             .kept(kind)
                             .is_some_and(|kept| kept.lists().any(PagedList::loading))
                     })
-                }) || self
-                    .epic_pane
-                    .as_ref()
-                    .is_some_and(|pane| pane.children.lists().any(PagedList::loading));
+                }) || self.epic_pane.as_ref().is_some_and(|pane| {
+                    pane.children.lists().any(PagedList::loading)
+                        || pane.picker.as_ref().is_some_and(|picker| {
+                            picker
+                                .list
+                                .as_ref()
+                                .is_some_and(|kept| kept.lists().any(PagedList::loading))
+                        })
+                });
                 if activity.busy() || paging {
                     Indicator::Refreshing
                 } else if activity.failed_since_start {
@@ -1489,7 +1501,7 @@ impl AppModel {
             children: (!self.withheld(pane))
                 .then(|| self.children_view(&epic.key, &epic.children, child_actions)),
             child_actions,
-            picker: self.attach_list(epic).filter(|_| child_actions),
+            picker: self.candidates_view(pane, epic).filter(|_| child_actions),
             updated,
             hints,
             focus: self

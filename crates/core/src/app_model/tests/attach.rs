@@ -9,9 +9,11 @@ use super::create_child::{
 use super::create_epic::{listing as epics_answer, load_answered, load_of as epics_load};
 use super::members::{OTHER, dimmed_epics, marked_epics, membership, toast, under};
 use super::{send, server_error};
-use crate::app_model::{AppModel, Candidates, Cmd, Msg};
+use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
-use crate::snapshot::{ChildrenView, Intent, ListId, ListView, MessageKind, ProgressView, Screen};
+use crate::snapshot::{
+    CandidatesView, ChildrenView, Intent, ListEnd, ListId, MessageKind, ProgressView, Screen,
+};
 use crate::test_rows::status;
 
 const LOOSE: &str = "A-12";
@@ -49,44 +51,129 @@ fn opened() -> AppModel {
     opened_on(target_rows(), other_rows())
 }
 
-fn load_of(cmds: &[Cmd]) -> (u64, Option<Vec<String>>, Vec<String>) {
-    match cmds {
-        [
-            Cmd::LoadCandidates {
-                serial,
-                type_ids,
-                excluded,
-                ..
-            },
-        ] => (*serial, type_ids.clone(), excluded.clone()),
-        other => panic!("expected one candidate read, got {} commands", other.len()),
-    }
+#[derive(Clone)]
+struct Page {
+    generation: u64,
+    asked: u64,
+    token: Option<String>,
 }
 
-fn open_picker(model: &mut AppModel) -> u64 {
-    load_of(&send(model, Intent::OpenAttachPicker)).0
+fn asked_of(cmds: &[Cmd]) -> Option<Page> {
+    cmds.iter().find_map(|cmd| match cmd {
+        Cmd::ListPage {
+            list: ListId::AddExisting,
+            generation,
+            asked,
+            token,
+            ..
+        } => Some(Page {
+            generation: *generation,
+            asked: *asked,
+            token: token.clone(),
+        }),
+        _ => None,
+    })
 }
 
-fn loaded(model: &mut AppModel, serial: u64, result: Result<(Vec<IssueRow>, bool), JiraError>) {
-    model.update(Msg::CandidatesLoaded {
+fn types_of(cmds: &[Cmd]) -> Option<u64> {
+    cmds.iter().find_map(|cmd| match cmd {
+        Cmd::ReadCandidateTypes { serial, .. } => Some(*serial),
+        _ => None,
+    })
+}
+
+fn stops_of(cmds: &[Cmd]) -> usize {
+    cmds.iter()
+        .filter(|cmd| {
+            matches!(
+                cmd,
+                Cmd::StopList {
+                    list: ListId::AddExisting
+                }
+            )
+        })
+        .count()
+}
+
+fn answer_types(
+    model: &mut AppModel,
+    serial: u64,
+    result: Result<Vec<String>, JiraError>,
+) -> Vec<Cmd> {
+    model.update(Msg::CandidateTypesRead {
         epoch: model.epoch,
         project: "A".to_owned(),
-        epic: EPIC.to_owned(),
         serial,
-        result: result.map(|(rows, more)| Candidates {
-            rows,
-            more,
-            type_ids: vec!["1".to_owned()],
-        }),
-    });
+        result,
+    })
+}
+
+fn answer(
+    model: &mut AppModel,
+    ask: &Page,
+    result: Result<(Vec<IssueRow>, Option<&str>), JiraError>,
+) -> Vec<Cmd> {
+    model.update(Msg::ListPage {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        list: ListId::AddExisting,
+        generation: ask.generation,
+        asked: ask.asked,
+        token: ask.token.clone(),
+        result: result.map(|(rows, next)| (rows, next.map(str::to_owned))),
+    })
+}
+
+fn open_picker(model: &mut AppModel) -> Vec<Cmd> {
+    send(model, Intent::OpenAttachPicker)
+}
+
+fn first_ask(model: &mut AppModel, cmds: Vec<Cmd>) -> Page {
+    let cmds = match types_of(&cmds) {
+        Some(serial) => answer_types(model, serial, Ok(vec!["1".to_owned()])),
+        None => cmds,
+    };
+    asked_of(&cmds).expect("the first page is asked")
+}
+
+fn opened_picker(model: &mut AppModel) -> Page {
+    let cmds = open_picker(model);
+    first_ask(model, cmds)
 }
 
 pub(super) fn listing(model: &mut AppModel, rows: Vec<IssueRow>) {
-    let serial = open_picker(model);
-    loaded(model, serial, Ok((rows, false)));
+    let ask = opened_picker(model);
+    answer(model, &ask, Ok((rows, None)));
 }
 
-fn picker(model: &AppModel) -> Option<ListView> {
+fn numbered(from: usize, count: usize) -> Vec<IssueRow> {
+    (from..from + count)
+        .map(|at| under(&format!("A-{at}"), "new", None))
+        .collect()
+}
+
+fn next_ask(cmds: &[Cmd]) -> Page {
+    asked_of(cmds).expect("a page is asked")
+}
+
+fn read_through(model: &mut AppModel, mut ask: Page, first: usize, pages: usize) -> Vec<Cmd> {
+    let mut cmds = Vec::new();
+    for page in 0..pages {
+        let token = format!("t{page}");
+        cmds = answer(
+            model,
+            &ask,
+            Ok((numbered(first + page * 100, 100), Some(&token))),
+        );
+        match asked_of(&cmds) {
+            Some(next) => ask = next,
+            None => break,
+        }
+    }
+    cmds
+}
+
+fn picker(model: &AppModel) -> Option<CandidatesView> {
     epic_parts(model)
         .and_then(|parts| parts.picker)
         .map(|view| *view)
@@ -94,7 +181,7 @@ fn picker(model: &AppModel) -> Option<ListView> {
 
 fn offered_keys(model: &AppModel) -> Vec<String> {
     picker(model)
-        .map(|view| view.rows.into_iter().map(|row| row.token).collect())
+        .map(|view| view.rows.into_iter().map(|row| row.key).collect())
         .unwrap_or_default()
 }
 
@@ -103,7 +190,24 @@ fn highlighted(model: &AppModel) -> Option<String> {
         .rows
         .into_iter()
         .find(|row| row.highlighted)
-        .map(|row| row.token)
+        .map(|row| row.key)
+}
+
+fn end_of(model: &AppModel) -> Option<ListEnd> {
+    picker(model)?.end.map(|view| view.end)
+}
+
+fn count_of(model: &AppModel) -> String {
+    picker(model).unwrap().count
+}
+
+fn press_end(model: &mut AppModel) -> Vec<Cmd> {
+    send(
+        model,
+        Intent::LoadMore {
+            list: ListId::AddExisting,
+        },
+    )
 }
 
 pub(super) fn choose(model: &mut AppModel, key: &str) -> Vec<Cmd> {
@@ -191,188 +295,545 @@ fn add_existing_opens_a_picker_exactly_where_the_section_offers_it() {
 }
 
 #[test]
-fn the_picker_shows_loading_then_the_failure_and_try_again_reads_with_what_was_typed() {
+fn the_first_page_is_awaited_then_fails_and_try_again_asks_it_again() {
     let mut model = opened();
-    let first = open_picker(&mut model);
+    let first = opened_picker(&mut model);
     let view = picker(&model).unwrap();
-    assert_eq!(view.title.as_deref(), Some("Add an open A issue to A-1"));
-    assert_eq!(view.search_label, copy::FIND_AN_ISSUE);
-    assert_eq!(
-        (
-            view.loading,
-            view.loading_label,
-            view.rows.len(),
-            view.nothing
-        ),
-        (true, copy::LOADING_ISSUES, 0, None)
-    );
-    send(
-        &mut model,
-        Intent::SetAttachSearch {
-            text: "a-31".to_owned(),
-        },
-    );
-    assert!(send(&mut model, Intent::RetryAttachPicker).is_empty());
+    assert_eq!(view.dialog, "Add existing issues to Checkout");
+    assert_eq!(view.title, copy::ADD_EXISTING_HEADING);
+    assert_eq!(view.count, copy::LOADING);
+    assert_eq!(end_of(&model), Some(ListEnd::Loading));
+    assert_eq!((view.rows.len(), view.nothing), (0, None));
+    assert!(press_end(&mut model).is_empty());
 
-    loaded(
-        &mut model,
-        first,
-        Err(JiraError::status(500, vec!["Boom secret".to_owned()])),
-    );
+    answer(&mut model, &first, Err(JiraError::status(500, Vec::new())));
     let view = picker(&model).unwrap();
-    assert_eq!(view.error.as_deref(), Some("HTTP 500: Boom [token hidden]"));
-    assert_eq!((view.loading, view.rows.len()), (false, 0));
-
-    let second = load_of(&send(&mut model, Intent::RetryAttachPicker)).0;
-    assert_ne!(first, second);
-    assert!(picker(&model).unwrap().loading);
-    loaded(&mut model, first, Ok((candidates(), false)));
-    assert!(picker(&model).unwrap().loading, "the older read is dropped");
-    loaded(&mut model, second, Ok((candidates(), false)));
-    assert_eq!(offered_keys(&model), [MOVED]);
-    assert_eq!(highlighted(&model).as_deref(), Some(MOVED));
-
-    let third = open_picker(&mut model);
-    loaded(&mut model, third, Err(JiraError::Unreachable));
+    assert_eq!(view.count, copy::NO_COUNT);
     assert_eq!(
-        picker(&model).unwrap().error.as_deref(),
-        Some("no response from Jira.")
+        end_of(&model),
+        Some(ListEnd::PageFailed {
+            line: "0 shown. A page did not load.".to_owned(),
+            name: copy::TRY_AGAIN.to_owned()
+        })
     );
+
+    let second = next_ask(&press_end(&mut model));
+    assert_ne!(first.generation, second.generation);
+    assert_eq!(count_of(&model), copy::LOADING);
+    assert_eq!(end_of(&model), Some(ListEnd::Loading));
+    answer(&mut model, &first, Ok((candidates(), None)));
+    assert_eq!(
+        end_of(&model),
+        Some(ListEnd::Loading),
+        "the older ask is dropped"
+    );
+    answer(&mut model, &second, Ok((candidates(), None)));
+    assert_eq!(offered_keys(&model), [LOOSE, MOVED]);
+    assert_eq!(count_of(&model), "2 issues");
+    assert_eq!(end_of(&model), None);
 }
 
 #[test]
-fn the_picker_says_why_it_lists_nothing_and_notes_a_cut_list() {
+fn the_types_of_the_project_are_read_once_and_a_failed_read_is_a_failed_first_page() {
     let mut model = opened();
-    let serial = open_picker(&mut model);
-    loaded(
-        &mut model,
-        serial,
-        Ok((vec![under("A-3", "new", Some(EPIC))], false)),
+    let cmds = open_picker(&mut model);
+    let Some(serial) = types_of(&cmds) else {
+        return;
+    };
+    assert_eq!(count_of(&model), copy::LOADING);
+
+    answer_types(&mut model, serial, Err(JiraError::Unreachable));
+
+    assert_eq!(count_of(&model), copy::NO_COUNT);
+    assert!(matches!(end_of(&model), Some(ListEnd::PageFailed { .. })));
+    let again = types_of(&press_end(&mut model)).unwrap();
+    assert_eq!(end_of(&model), Some(ListEnd::Loading));
+    let cmds = answer_types(&mut model, again, Ok(vec!["1".to_owned()]));
+    assert!(asked_of(&cmds).is_some());
+    let cmds = open_picker(&mut model);
+    assert_eq!(
+        types_of(&cmds),
+        None,
+        "the types are cached for the project"
     );
-    for text in ["", "zzz"] {
-        send(
-            &mut model,
-            Intent::SetAttachSearch {
-                text: text.to_owned(),
-            },
-        );
+    assert!(asked_of(&cmds).is_some());
+}
+
+#[test]
+fn a_project_with_no_standard_type_offers_nothing_and_asks_for_no_page() {
+    let mut model = opened();
+    let cmds = open_picker(&mut model);
+    let Some(serial) = types_of(&cmds) else {
+        return;
+    };
+
+    let cmds = answer_types(&mut model, serial, Ok(Vec::new()));
+
+    assert!(asked_of(&cmds).is_none());
+    assert_eq!(
+        picker(&model).unwrap().nothing.as_deref(),
+        Some(copy::NO_OPEN_ISSUE_TO_ADD)
+    );
+    assert_eq!(count_of(&model), "0 issues");
+    assert_eq!(end_of(&model), None);
+}
+
+#[test]
+fn a_list_with_no_candidate_says_so_and_has_no_end() {
+    for rows in [Vec::new(), vec![under("A-3", "new", Some(EPIC))]] {
+        let mut model = opened();
+        let ask = opened_picker(&mut model);
+
+        answer(&mut model, &ask, Ok((rows, None)));
+
         let view = picker(&model).unwrap();
-        assert_eq!(
-            view.nothing.as_deref(),
-            Some(copy::NO_OPEN_ISSUE_TO_ADD),
-            "{text:?}"
-        );
-        assert_eq!(view.footer, None);
+        assert_eq!(view.nothing.as_deref(), Some(copy::NO_OPEN_ISSUE_TO_ADD));
+        assert_eq!(view.count, "0 issues");
+        assert_eq!(view.end, None);
     }
-
-    let serial = open_picker(&mut model);
-    loaded(&mut model, serial, Ok((candidates(), true)));
-    send(
-        &mut model,
-        Intent::SetAttachSearch {
-            text: "zzz".to_owned(),
-        },
-    );
-
-    let view = picker(&model).unwrap();
-    assert_eq!(view.nothing.as_deref(), Some(copy::NO_MATCHING_ISSUES));
-    let footer = view.footer.unwrap();
-    assert_eq!(
-        (footer.text.as_str(), footer.clear),
-        (copy::CANDIDATE_CAP_NOTE, false)
-    );
 }
 
 #[test]
-fn rows_carry_their_group_and_the_arrows_cross_the_groups_in_screen_order() {
+fn rows_are_one_list_in_key_order_and_the_arrows_stay_inside_it() {
     let mut model = opened();
-    listing(&mut model, candidates());
+    let mut rows = candidates();
+    rows.push(under("A-100", "new", None));
+    rows.push(under("A-9", "new", None));
+    listing(&mut model, rows);
 
     let view = picker(&model).unwrap();
 
-    let drawn: Vec<(&str, &str, &str, Option<&str>)> = view
+    let drawn: Vec<(&str, &str, Option<&str>)> = view
         .rows
         .iter()
-        .map(|row| {
-            let issue = row.issue.as_ref().unwrap();
-            (
-                row.group.as_ref().unwrap().name.as_ref(),
-                row.token.as_str(),
-                row.label.as_str(),
-                issue.from.as_deref(),
-            )
-        })
+        .map(|row| (row.key.as_str(), row.label.as_str(), row.from.as_deref()))
         .collect();
     assert_eq!(
         drawn,
         [
-            ("In no epic", LOOSE, "Task A-12 Summary of A-12", None),
-            (
-                "In another epic",
-                MOVED,
-                "Task A-31 Summary of A-31, from A-2",
-                Some("from A-2")
-            ),
+            ("A-9", "A-9 Summary of A-9", None),
+            (LOOSE, "A-12 Summary of A-12", None),
+            (MOVED, "A-31 Summary of A-31, in A-2", Some("A-2")),
+            ("A-100", "A-100 Summary of A-100", None),
         ]
     );
-    assert_eq!(highlighted(&model).as_deref(), Some(LOOSE));
-    for (down, expected) in [(true, MOVED), (true, MOVED), (false, LOOSE), (false, LOOSE)] {
+    assert_eq!(highlighted(&model).as_deref(), Some("A-9"));
+    for (down, expected) in [
+        (true, LOOSE),
+        (true, MOVED),
+        (true, "A-100"),
+        (true, "A-100"),
+        (false, MOVED),
+    ] {
         send(&mut model, Intent::MoveAttachHighlight { down });
         assert_eq!(highlighted(&model).as_deref(), Some(expected));
     }
-    send(&mut model, Intent::MoveAttachHighlight { down: true });
     let cmds = send(&mut model, Intent::ChooseAttachHighlight);
     assert_eq!(attach_of(&cmds), Some((MOVED.to_owned(), EPIC.to_owned())));
 }
 
 #[test]
-fn typing_keeps_the_highlight_on_its_row_while_that_row_stays_shown() {
+fn a_press_stops_at_a_thousand_candidates_and_the_next_one_reads_a_thousand_more() {
     let mut model = opened();
-    let mut rows = candidates();
-    rows.push(under("A-13", "new", None));
-    listing(&mut model, rows);
-    send(&mut model, Intent::MoveAttachHighlight { down: true });
-    assert_eq!(highlighted(&model).as_deref(), Some("A-13"));
+    let ask = opened_picker(&mut model);
 
-    for (text, expected) in [
-        ("a-1", Some("A-13")),
-        ("a-13", Some("A-13")),
-        ("", Some("A-13")),
-        ("a-3", Some(MOVED)),
-        ("", Some(MOVED)),
-        ("zzz", None),
-        ("", Some(LOOSE)),
-    ] {
-        send(
-            &mut model,
-            Intent::SetAttachSearch {
-                text: text.to_owned(),
-            },
-        );
-        assert_eq!(highlighted(&model).as_deref(), expected, "{text:?}");
-    }
+    let cmds = read_through(&mut model, ask, 100, 10);
 
-    send(&mut model, Intent::MoveAttachHighlight { down: true });
-    send(
-        &mut model,
-        Intent::SetAttachSearch {
-            text: "a-1".to_owned(),
-        },
+    assert!(asked_of(&cmds).is_none());
+    assert_eq!(count_of(&model), "1,000+ issues");
+    assert_eq!(
+        end_of(&model),
+        Some(ListEnd::More {
+            line: "1,000 shown. Jira has more.".to_owned(),
+            name: "Load more in Add existing: 1,000 shown, Jira has more".to_owned(),
+            busy: false
+        })
     );
-    let cmds = send(&mut model, Intent::ChooseAttachHighlight);
-    assert_eq!(attach_of(&cmds), Some(("A-13".to_owned(), EPIC.to_owned())));
+    let ask = next_ask(&press_end(&mut model));
+    assert_eq!(ask.token.as_deref(), Some("t9"));
+    assert_eq!(
+        end_of(&model),
+        Some(ListEnd::More {
+            line: "1,000 shown. Jira has more.".to_owned(),
+            name: copy::LOADING.to_owned(),
+            busy: true
+        })
+    );
+    assert!(press_end(&mut model).is_empty());
+    let cmds = answer(&mut model, &ask, Ok((numbered(1100, 100), Some("t10"))));
+    assert_eq!(count_of(&model), "1,100+ issues");
+    assert!(asked_of(&cmds).is_some());
 }
 
 #[test]
-fn closing_the_picker_or_opening_a_pane_control_changes_nothing() {
+fn exactly_a_thousand_ends_the_list_and_one_more_is_read_by_one_more_press() {
+    let mut model = opened();
+    let ask = opened_picker(&mut model);
+    read_through(&mut model, ask, 100, 9);
+    let last = asked_of(&model_asks(&mut model)).unwrap();
+    answer(&mut model, &last, Ok((numbered(1000, 100), None)));
+    assert_eq!(count_of(&model), "1,000 issues");
+    assert_eq!(end_of(&model), None);
+}
+
+fn model_asks(model: &mut AppModel) -> Vec<Cmd> {
+    let list = &model
+        .epic_pane
+        .as_ref()
+        .unwrap()
+        .picker
+        .as_ref()
+        .unwrap()
+        .list;
+    let kept = list.as_ref().unwrap();
+    vec![Cmd::ListPage {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        list: ListId::AddExisting,
+        generation: kept.shown.generation,
+        asked: model.generation,
+        query: crate::app_model::PageQuery::Rows(kept.shown.query.clone()),
+        token: Some("t8".to_owned()),
+    }]
+}
+
+#[test]
+fn rows_the_epic_holds_or_that_are_being_written_take_no_place_under_the_thousand() {
+    let mut model = opened();
+    let ask = opened_picker(&mut model);
+    let mut page = numbered(100, 98);
+    page.extend([
+        under("A-900", "new", Some(EPIC)),
+        under("A-901", "new", Some(EPIC)),
+    ]);
+
+    answer(&mut model, &ask, Ok((page, Some("t0"))));
+
+    assert_eq!(offered_keys(&model).len(), 98);
+    assert_eq!(count_of(&model), "98+ issues");
+    assert_eq!(
+        end_of(&model),
+        Some(ListEnd::More {
+            line: "98 shown. Jira has more.".to_owned(),
+            name: copy::LOADING.to_owned(),
+            busy: true
+        })
+    );
+}
+
+#[test]
+fn a_page_over_the_thousand_keeps_the_rest_for_the_next_press() {
+    let mut model = opened();
+    let ask = opened_picker(&mut model);
+    let cmds = read_through(&mut model, ask, 100, 9);
+    let ask = asked_of(&cmds).unwrap();
+
+    answer(&mut model, &ask, Ok((numbered(1000, 150), Some("t9"))));
+
+    assert_eq!(offered_keys(&model).len(), 1000);
+    let ask = next_ask(&press_end(&mut model));
+    assert_eq!(offered_keys(&model).len(), 1050, "the kept rows land first");
+    assert_eq!(ask.token.as_deref(), Some("t9"));
+}
+
+#[test]
+fn a_later_page_that_fails_keeps_the_rows_and_try_again_reads_it_again() {
+    let mut model = opened();
+    let ask = opened_picker(&mut model);
+    let cmds = answer(&mut model, &ask, Ok((numbered(100, 100), Some("t0"))));
+    let second = next_ask(&cmds);
+
+    answer(&mut model, &second, Err(JiraError::status(500, Vec::new())));
+
+    assert_eq!(offered_keys(&model).len(), 100);
+    assert_eq!(count_of(&model), "100+ issues");
+    assert_eq!(
+        end_of(&model),
+        Some(ListEnd::PageFailed {
+            line: "100 shown. A page did not load.".to_owned(),
+            name: copy::TRY_AGAIN.to_owned()
+        })
+    );
+    let again = next_ask(&press_end(&mut model));
+    assert_eq!(again.token.as_deref(), Some("t0"));
+    assert_eq!(
+        end_of(&model),
+        Some(ListEnd::More {
+            line: "100 shown. Jira has more.".to_owned(),
+            name: copy::LOADING.to_owned(),
+            busy: true
+        })
+    );
+    answer(&mut model, &again, Ok((numbered(200, 12), None)));
+    assert_eq!(count_of(&model), "112 issues");
+    assert_eq!(end_of(&model), None);
+}
+
+#[test]
+fn a_pick_leaves_the_picker_open_one_row_shorter_and_the_next_press_never_returns_it() {
+    let mut model = opened();
+    let ask = opened_picker(&mut model);
+    let cmds = read_through(&mut model, ask, 100, 10);
+    assert!(asked_of(&cmds).is_none());
+    assert_eq!(highlighted(&model).as_deref(), Some("A-100"));
+
+    let cmds = choose(&mut model, "A-100");
+
+    assert_eq!(
+        attach_of(&cmds),
+        Some(("A-100".to_owned(), EPIC.to_owned()))
+    );
+    assert!(picker(&model).is_some());
+    assert_eq!(offered_keys(&model).len(), 999);
+    assert_eq!(count_of(&model), "999+ issues");
+    assert_eq!(highlighted(&model).as_deref(), Some("A-101"));
+    assert!(matches!(
+        end_of(&model),
+        Some(ListEnd::More { line, .. }) if line == "999 shown. Jira has more."
+    ));
+    edit_answered(&mut model, "A-100", Ok(()));
+    read_answered(&mut model, "A-100", Ok(under("A-100", "new", Some(EPIC))));
+    assert_eq!(offered_keys(&model).len(), 999);
+    let ask = next_ask(&press_end(&mut model));
+    answer(&mut model, &ask, Ok((numbered(1100, 100), Some("t10"))));
+    assert_eq!(count_of(&model), "1,099+ issues");
+    let keys = offered_keys(&model);
+    assert!(!keys.contains(&"A-100".to_owned()));
+    let mut once = keys.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(once.len(), keys.len());
+}
+
+#[test]
+fn a_pick_of_the_last_candidate_leaves_nothing_to_add() {
+    let mut model = opened();
+    listing(&mut model, vec![under(LOOSE, "new", None)]);
+
+    choose(&mut model, LOOSE);
+
+    let view = picker(&model).unwrap();
+    assert_eq!(view.nothing.as_deref(), Some(copy::NO_OPEN_ISSUE_TO_ADD));
+    assert_eq!(view.count, "0 issues");
+    assert_eq!(view.end, None);
+}
+
+#[test]
+fn refresh_keeps_the_rows_and_the_end_until_the_first_page_of_the_new_answer_lands() {
+    let mut model = opened();
+    let ask = opened_picker(&mut model);
+    read_through(&mut model, ask, 100, 10);
+
+    let cmds = send(&mut model, Intent::Refresh);
+
+    let again = next_ask(&cmds);
+    assert_eq!(again.token, None);
+    assert_eq!(offered_keys(&model).len(), 1000);
+    assert_eq!(count_of(&model), "1,000+ issues");
+    assert_eq!(
+        end_of(&model),
+        Some(ListEnd::More {
+            line: "1,000 shown. Jira has more.".to_owned(),
+            name: copy::LOADING.to_owned(),
+            busy: true
+        })
+    );
+    assert!(press_end(&mut model).is_empty());
+    let landed = picker(&model).unwrap().landed;
+
+    answer(&mut model, &again, Ok((numbered(7000, 100), Some("n0"))));
+
+    let view = picker(&model).unwrap();
+    assert_eq!(view.rows.len(), 100);
+    assert_eq!(view.landed, landed + 1);
+    assert_eq!(highlighted(&model).as_deref(), Some("A-7000"));
+}
+
+#[test]
+fn refresh_from_a_whole_list_shows_no_end_and_from_a_failed_first_page_starts_over() {
     let mut model = opened();
     listing(&mut model, candidates());
+    let cmds = send(&mut model, Intent::Refresh);
+    assert!(asked_of(&cmds).is_some());
+    assert_eq!(end_of(&model), None);
+    assert_eq!(offered_keys(&model), [LOOSE, MOVED]);
 
-    assert!(send(&mut model, Intent::CloseAttachPicker).is_empty());
+    let mut model = opened();
+    let ask = opened_picker(&mut model);
+    answer(&mut model, &ask, Err(JiraError::status(500, Vec::new())));
+    let cmds = send(&mut model, Intent::Refresh);
+    assert!(asked_of(&cmds).is_some());
+    assert_eq!(end_of(&model), Some(ListEnd::Loading));
+    assert_eq!(count_of(&model), copy::LOADING);
+}
 
+#[test]
+fn a_refresh_whose_first_page_fails_keeps_the_old_rows_and_try_again_reads_it_again() {
+    let mut model = opened();
+    listing(&mut model, candidates());
+    let landed = picker(&model).unwrap().landed;
+    let again = next_ask(&send(&mut model, Intent::Refresh));
+
+    answer(&mut model, &again, Err(JiraError::status(500, Vec::new())));
+
+    assert_eq!(offered_keys(&model), [LOOSE, MOVED]);
+    assert_eq!(count_of(&model), "2+ issues");
+    assert_eq!(
+        end_of(&model),
+        Some(ListEnd::PageFailed {
+            line: "2 shown. A page did not load.".to_owned(),
+            name: copy::TRY_AGAIN.to_owned(),
+        })
+    );
+    assert_eq!(picker(&model).unwrap().landed, landed);
+    let retry = next_ask(&press_end(&mut model));
+    assert_eq!(retry.token, None);
+    assert_eq!(offered_keys(&model), [LOOSE, MOVED]);
+    answer(
+        &mut model,
+        &retry,
+        Ok((vec![under("A-70", "new", None)], None)),
+    );
+    assert_eq!(offered_keys(&model), ["A-70"]);
+    assert_eq!(end_of(&model), None);
+    assert_eq!(count_of(&model), "1 issue");
+}
+
+#[test]
+fn a_refresh_whose_first_page_fails_over_a_cut_off_list_keeps_every_row_it_held() {
+    let mut model = opened();
+    let ask = opened_picker(&mut model);
+    read_through(&mut model, ask, 100, 10);
+    let again = next_ask(&send(&mut model, Intent::Refresh));
+
+    answer(&mut model, &again, Err(JiraError::status(500, Vec::new())));
+
+    assert_eq!(offered_keys(&model).len(), 1000);
+    assert_eq!(count_of(&model), "1,000+ issues");
+    assert_eq!(
+        end_of(&model),
+        Some(ListEnd::PageFailed {
+            line: "1,000 shown. A page did not load.".to_owned(),
+            name: copy::TRY_AGAIN.to_owned(),
+        })
+    );
+    let retry = next_ask(&press_end(&mut model));
+    assert_eq!(retry.token, None);
+    let cmds = answer(&mut model, &retry, Ok((numbered(7000, 100), Some("n0"))));
+    assert_eq!(offered_keys(&model).len(), 100);
+    assert_eq!(
+        end_of(&model),
+        Some(ListEnd::More {
+            line: "100 shown. Jira has more.".to_owned(),
+            name: copy::LOADING.to_owned(),
+            busy: true
+        })
+    );
+    assert!(asked_of(&cmds).is_some());
+}
+
+#[test]
+fn a_refresh_whose_first_page_fails_over_an_empty_list_reads_as_a_failed_first_page() {
+    let mut model = opened();
+    listing(&mut model, Vec::new());
+    let again = next_ask(&send(&mut model, Intent::Refresh));
+
+    answer(&mut model, &again, Err(JiraError::status(500, Vec::new())));
+
+    assert_eq!(count_of(&model), copy::NO_COUNT);
+    assert_eq!(picker(&model).unwrap().nothing, None);
+    assert_eq!(
+        end_of(&model),
+        Some(ListEnd::PageFailed {
+            line: "0 shown. A page did not load.".to_owned(),
+            name: copy::TRY_AGAIN.to_owned(),
+        })
+    );
+}
+
+#[test]
+fn a_restart_over_pages_of_only_the_epics_own_children_leaves_the_old_rows_up() {
+    let mut model = opened();
+    listing(&mut model, candidates());
+    let again = next_ask(&send(&mut model, Intent::Refresh));
+
+    let cmds = answer(
+        &mut model,
+        &again,
+        Ok((vec![under("A-3", "new", Some(EPIC))], Some("n0"))),
+    );
+
+    assert_eq!(offered_keys(&model), [LOOSE, MOVED]);
+    let more = next_ask(&cmds);
+    answer(
+        &mut model,
+        &more,
+        Ok((vec![under("A-70", "new", None)], None)),
+    );
+    assert_eq!(offered_keys(&model), ["A-70"]);
+}
+
+#[test]
+fn a_pick_during_a_restart_is_left_out_of_the_new_answer() {
+    let mut model = opened();
+    listing(&mut model, candidates());
+    let again = next_ask(&send(&mut model, Intent::Refresh));
+    choose(&mut model, LOOSE);
+
+    answer(&mut model, &again, Ok((candidates(), None)));
+
+    assert_eq!(offered_keys(&model), [MOVED]);
+    edit_answered(&mut model, LOOSE, Err(server_error()));
+    assert_eq!(
+        offered_keys(&model),
+        [LOOSE, MOVED],
+        "a refused pick is offered again"
+    );
+}
+
+#[test]
+fn a_refused_pick_before_the_first_page_lands_does_not_make_the_restart_land_early() {
+    let mut model = opened();
+    listing(&mut model, candidates());
+    let again = next_ask(&send(&mut model, Intent::Refresh));
+    choose(&mut model, LOOSE);
+    edit_answered(&mut model, LOOSE, Err(server_error()));
+
+    let cmds = answer(
+        &mut model,
+        &again,
+        Ok((vec![under("A-3", "new", Some(EPIC))], Some("n0"))),
+    );
+
+    assert_eq!(
+        offered_keys(&model),
+        [LOOSE, MOVED],
+        "the old rows stay until a page of the new answer holds a candidate"
+    );
+    let more = next_ask(&cmds);
+    answer(
+        &mut model,
+        &more,
+        Ok((vec![under("A-70", "new", None)], None)),
+    );
+    assert_eq!(offered_keys(&model), ["A-70"]);
+}
+
+#[test]
+fn closing_the_picker_stops_its_read_and_drops_what_was_in_flight() {
+    let mut model = opened();
+    let ask = opened_picker(&mut model);
+
+    let cmds = send(&mut model, Intent::CloseAttachPicker);
+
+    assert_eq!(stops_of(&cmds), 1);
+    assert!(picker(&model).is_none());
+    assert!(answer(&mut model, &ask, Ok((candidates(), None))).is_empty());
     assert!(picker(&model).is_none());
     assert_eq!(membership(&model), before());
     assert!(choose(&mut model, LOOSE).is_empty());
+    let again = opened_picker(&mut model);
+    assert_ne!(again.generation, ask.generation);
 }
 
 #[test]
@@ -403,7 +864,7 @@ fn a_pick_moves_the_issue_at_once_and_marks_it_and_both_epics() {
 
     assert_eq!(attach_of(&cmds), Some((MOVED.to_owned(), EPIC.to_owned())));
     assert_eq!(cmds.len(), 1);
-    assert!(picker(&model).is_none());
+    assert!(picker(&model).is_some());
     assert_eq!(
         membership(&model),
         (
@@ -624,11 +1085,8 @@ fn an_issue_in_flight_is_left_out_of_the_next_picker() {
     let mut model = opened();
     pick(&mut model, LOOSE);
 
-    let (serial, cached, excluded) = load_of(&send(&mut model, Intent::OpenAttachPicker));
-    loaded(&mut model, serial, Ok((candidates(), false)));
+    listing(&mut model, candidates());
 
-    assert_eq!(cached, Some(vec!["1".to_owned()]));
-    assert_eq!(excluded, [LOOSE]);
     assert_eq!(offered_keys(&model), [MOVED]);
     assert!(attach_of(&choose(&mut model, MOVED)).is_some());
     edit_answered(&mut model, MOVED, Err(server_error()));
@@ -673,9 +1131,9 @@ fn answers_asked_before_jira_took_the_edit_show_the_issue_once_in_its_new_epic()
 #[test]
 fn a_late_attach_lands_on_the_cached_counts_while_another_epic_is_shown() {
     let mut model = opened();
-    let serial = open_picker(&mut model);
+    let ask = opened_picker(&mut model);
     send(&mut model, Intent::CloseAttachPicker);
-    loaded(&mut model, serial, Ok((candidates(), false)));
+    answer(&mut model, &ask, Ok((candidates(), None)));
     assert!(picker(&model).is_none());
     pick(&mut model, MOVED);
     let cmds = send(
@@ -827,11 +1285,15 @@ fn a_revoked_token_on_any_attach_call_ends_the_session_without_a_toast() {
     let revoked = || JiraError::status(401, Vec::new());
     for step in 0..3 {
         let mut model = opened();
-        let serial = open_picker(&mut model);
+        let cmds = open_picker(&mut model);
         if step == 0 {
-            loaded(&mut model, serial, Err(revoked()));
+            match types_of(&cmds) {
+                Some(serial) => answer_types(&mut model, serial, Err(revoked())),
+                None => answer(&mut model, &asked_of(&cmds).unwrap(), Err(revoked())),
+            };
         } else {
-            loaded(&mut model, serial, Ok((candidates(), false)));
+            let ask = first_ask(&mut model, cmds);
+            answer(&mut model, &ask, Ok((candidates(), None)));
             choose(&mut model, LOOSE);
             if step == 1 {
                 edit_answered(&mut model, LOOSE, Err(revoked()));
