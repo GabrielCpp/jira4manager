@@ -174,7 +174,7 @@ struct Hold {
     detail: Option<String>,
     page: Option<(FakeGroup, String, u32)>,
     token_page: Option<u32>,
-    detail_has: Option<&'static str>,
+    detail_has: Option<String>,
     gate: watch::Receiver<bool>,
 }
 
@@ -191,7 +191,10 @@ impl Hold {
             && self
                 .token_page
                 .is_none_or(|wanted| token_page == Some(wanted))
-            && self.detail_has.is_none_or(|part| detail.contains(part))
+            && self
+                .detail_has
+                .as_ref()
+                .is_none_or(|part| detail.contains(part.as_str()))
             && matches_target(self.target.as_ref(), target)
             && matches_target(self.detail.as_ref(), detail)
             && self.page.as_ref().is_none_or(|(group, project, page)| {
@@ -566,6 +569,15 @@ impl FakeJira {
 
     #[must_use]
     pub fn hold_section_page(&self, section: FakeSection, page: u32) -> Held {
+        self.hold_section(section, page, None)
+    }
+
+    #[must_use]
+    pub fn hold_section_search(&self, section: FakeSection, page: u32, word: &str) -> Held {
+        self.hold_section(section, page, Some(format!("\"{word}")))
+    }
+
+    fn hold_section(&self, section: FakeSection, page: u32, detail_has: Option<String>) -> Held {
         let (gate, receiver) = watch::channel(false);
         let (call, target) = match section {
             FakeSection::Sprint(id) => (Call::SprintIssues, Some(id.to_string())),
@@ -578,7 +590,7 @@ impl FakeJira {
             detail: None,
             page: None,
             token_page: Some(page),
-            detail_has: None,
+            detail_has,
             gate: receiver,
         });
         Held { gate }
@@ -593,7 +605,7 @@ impl FakeJira {
             detail: None,
             page: None,
             token_page: Some(page),
-            detail_has: Some("ORDER BY Rank ASC"),
+            detail_has: Some("ORDER BY Rank ASC".to_owned()),
             gate: receiver,
         });
         Held { gate }

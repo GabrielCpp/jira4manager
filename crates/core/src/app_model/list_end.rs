@@ -60,6 +60,7 @@ pub(super) fn board_end(
     place: ListPlace<'_>,
     (shown, joined): (usize, usize),
     kept: &KeptList<BoardQuery>,
+    dimmed: bool,
 ) -> Option<ListEndView> {
     let page = &kept.shown;
     let failed = kept.refresh_failed
@@ -71,7 +72,7 @@ pub(super) fn board_end(
         line: copy::page_failed_line(shown),
         name: copy::try_again_in(place, shown),
     };
-    let end = if kept.restart.is_some() {
+    let end = if kept.restart.is_some() && !dimmed {
         if failed {
             busy(copy::page_failed_line(shown))
         } else if page.is_whole() {
@@ -103,7 +104,7 @@ pub(super) fn candidates_end(picker: &AttachPicker, drawn: usize) -> Option<List
     let end = match (&picker.types, &picker.list) {
         (CandidateTypes::Failed, _) => page_failed(0),
         (CandidateTypes::Asking | CandidateTypes::Known(_), None) => ListEnd::Loading,
-        (_, Some(kept)) if kept.restart.is_some() => {
+        (_, Some(kept)) if kept.restart.is_some() && !picker.run.dimmed() => {
             if kept.shown.is_whole() {
                 return None;
             }

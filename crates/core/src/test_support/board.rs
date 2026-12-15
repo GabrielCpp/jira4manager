@@ -133,6 +133,14 @@ pub fn column_counts(harness: &CoreHarness) -> Vec<String> {
 }
 
 #[must_use]
+pub fn no_match_line(harness: &CoreHarness) -> Option<String> {
+    match board_content(harness) {
+        BoardContent::Columns { no_match, .. } => no_match,
+        other => panic!("expected columns, got {other:?}"),
+    }
+}
+
+#[must_use]
 pub fn empty_line(harness: &CoreHarness) -> Option<String> {
     match board_content(harness) {
         BoardContent::Columns { empty, .. } => empty,

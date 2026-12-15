@@ -20,7 +20,7 @@ use jira_api::local_jira::{BacklogFault, Call, FakeJira, FakeSection, Held, Reco
 use jira_api::scenario::{apply, fault_backlog, sprint_state};
 use serde_json::json;
 use support::backlog::{intent, mix_sections, mix_world, move_to, toggle, two_board_world};
-use support::{count, rate_limited, requests_to, select_project, sign_in_view, type_id};
+use support::{count, filter_by_text, rate_limited, requests_to, select_project, sign_in_view};
 
 const PRESS: usize = 1_000;
 const PAGE: usize = 100;
@@ -1011,12 +1011,11 @@ fn pressed_to_two_thousand() -> (FakeJira, CoreHarness) {
     (fake, harness)
 }
 
-fn filter_bugs_and_select(harness: &CoreHarness) -> [String; 3] {
-    let id = type_id(backlog_view(harness).bar.unwrap().filters, "Bug");
-    harness.send(Intent::ChooseType { id });
+fn filter_and_select(harness: &CoreHarness) -> [String; 3] {
+    filter_by_text(harness, "issue");
     let keys = [
         SPRINT_14.key_of(harness, 1),
-        SPRINT_14.key_of(harness, 2 * PRESS / 2 + 501),
+        SPRINT_14.rows(harness)[PRESS / 2].key.clone(),
         Target::Backlog.key_of(harness, 1),
     ];
     for key in &keys {
@@ -1025,17 +1024,15 @@ fn filter_bugs_and_select(harness: &CoreHarness) -> [String; 3] {
     keys
 }
 
-fn bugs_up_to(fake: &FakeJira, target: Target, last: usize) -> Vec<String> {
+fn matches_up_to(fake: &FakeJira, target: Target, last: usize) -> Vec<String> {
     let prefix = format!("{} issue ", target.name());
     fake.with_world(|world| {
         world
             .issues
             .iter()
-            .filter(|issue| issue.issue_type == "Bug")
-            .filter_map(|issue| {
-                let number: usize = issue.summary.strip_prefix(&prefix)?.parse().ok()?;
-                (number <= last).then(|| issue.summary.clone())
-            })
+            .filter(|issue| issue.summary.starts_with(&prefix))
+            .take(last)
+            .map(|issue| issue.summary.clone())
             .collect()
     })
 }
@@ -1043,7 +1040,7 @@ fn bugs_up_to(fake: &FakeJira, target: Target, last: usize) -> Vec<String> {
 #[test]
 fn a_refresh_keeps_rows_counts_filter_and_selection_until_each_first_page_lands() {
     let (fake, harness) = pressed_to_two_thousand();
-    let keys = filter_bugs_and_select(&harness);
+    let keys = filter_and_select(&harness);
     let rows = SPRINT_14.rows(&harness);
     let head = SPRINT_14.head(&harness);
     let bar = backlog_view(&harness).bar.unwrap();
@@ -1062,7 +1059,7 @@ fn a_refresh_keeps_rows_counts_filter_and_selection_until_each_first_page_lands(
     assert_eq!(selected(&harness), sorted(keys.to_vec()));
     assert_eq!(
         SPRINT_14.end(&harness),
-        Some(busy(copy::cut_off_line(2 * PRESS)))
+        Some(busy(copy::cut_off_line(PRESS)))
     );
     assert_eq!(Target::Backlog.rows(&harness), backlog);
     assert_eq!(Target::Backlog.end(&harness), None);
@@ -1075,7 +1072,7 @@ fn a_refresh_keeps_rows_counts_filter_and_selection_until_each_first_page_lands(
 #[test]
 fn a_first_page_replaces_its_list_alone_and_drops_only_the_issues_no_list_draws() {
     let (fake, harness) = pressed_to_two_thousand();
-    let keys = filter_bugs_and_select(&harness);
+    let keys = filter_and_select(&harness);
     let backlog = Target::Backlog.rows(&harness);
     let pages = first_pages(&fake);
     harness.send(Intent::Refresh);
@@ -1087,7 +1084,7 @@ fn a_first_page_replaces_its_list_alone_and_drops_only_the_issues_no_list_draws(
 
     assert_eq!(
         summaries_of(&SPRINT_14.rows(&harness)),
-        bugs_up_to(&fake, SPRINT_14, PRESS)
+        matches_up_to(&fake, SPRINT_14, PRESS)
     );
     assert_eq!(
         selected(&harness),
@@ -1166,30 +1163,26 @@ fn a_refresh_whose_first_pages_fail_keeps_the_rows_and_says_so_until_try_again_l
 }
 
 #[test]
-fn a_filter_over_a_cut_off_section_keeps_the_plus_the_end_and_sends_nothing() {
+fn a_text_over_a_cut_off_section_asks_jira_and_lists_what_it_finds() {
     let (fake, harness) = opened(SPRINT_14, &[SPRINT_14.fill(2300), Target::Backlog.fill(0)]);
-    let summaries = summaries_of(&SPRINT_14.rows(&harness));
-    for (text, expected) in [
-        (
-            "issue 99",
-            summaries.iter().filter(|s| s.contains("issue 99")).count(),
-        ),
-        ("no such issue", 0),
-    ] {
+    for (text, found) in [("issue 99", true), ("no such issue", false)] {
+        let before = fake.requests().len();
         harness.send(Intent::SetFilterText {
             text: text.to_owned(),
         });
+        harness.settle();
+        harness.advance(j4m_core::PAUSE);
+        harness.settle();
 
-        let tally = copy::issue_tally(Some(expected), PRESS, Extent::Open);
-        assert_eq!(SPRINT_14.head(&harness), tally, "{text}");
-        assert_eq!(toolbar(&harness), Some(tally), "{text}");
-        assert_eq!(SPRINT_14.rows(&harness).len(), expected, "{text}");
+        let summaries = summaries_of(&SPRINT_14.rows(&harness));
+        assert!(fake.requests().len() > before, "{text}");
+        assert_eq!(!summaries.is_empty(), found, "{text}");
+        assert!(summaries.iter().all(|line| line.contains("99")), "{text}");
         assert_eq!(
-            SPRINT_14.end(&harness),
-            Some(SPRINT_14.more(PRESS)),
+            SPRINT_14.head(&harness),
+            copy::issue_tally(summaries.len(), Extent::Whole),
             "{text}"
         );
-        assert_eq!(fake.requests(), vec![], "{text}");
     }
 }
 

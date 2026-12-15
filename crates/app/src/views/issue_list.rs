@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Div, FocusHandle, InteractiveElement as _, IntoElement, ListState,
     ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
@@ -9,8 +8,8 @@ use gpui_component::{ActiveTheme as _, v_flex};
 use j4m_core::snapshot::{IssuesState, IssuesView, ListEndView, ListId, ListKind};
 use j4m_core::{CoreHandle, Intent, copy};
 
-use crate::theme::DIMMED;
 use crate::views::count_tip::CountControls;
+use crate::views::dimmed;
 use crate::views::issue_groups::{self, Entry as GroupEntry, Wrap};
 use crate::views::issues_toolbar::Inputs;
 use crate::views::layout::RowFit;
@@ -19,7 +18,7 @@ use crate::views::tick_picker::PickerControls;
 use crate::views::undrawn::{self, UndrawnNode};
 use crate::views::value_pills::{FocusTarget, Pending};
 use crate::views::{filter, issues_toolbar, list_end, refused_filter, send};
-use crate::widget::{busy, button, focus_ring, note, region, ring_color, select};
+use crate::widget::{button, focus_ring, note, region, ring_color, select};
 use crate::{a11y, strings};
 
 #[must_use]
@@ -243,10 +242,9 @@ pub fn render(
         .min_h_0()
         .flex()
         .flex_col()
-        .when(dimmed, |lists| lists.opacity(DIMMED))
         .child(list)
         .children(ring);
-    let lists = busy(lists, LISTS_ID, dimmed);
+    let lists = dimmed::dimmed(lists, dimmed, LISTS_ID);
     v_flex()
         .flex_1()
         .min_h_0()

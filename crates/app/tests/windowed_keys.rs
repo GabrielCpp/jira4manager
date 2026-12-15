@@ -130,7 +130,7 @@ fn a_focused_card_scrolled_out_of_sight_keeps_focus_and_tab_goes_on_from_it(
 
 fn assert_whole_beside_the_pane(ui: &mut Ui<'_>, id: &str, body: &str) {
     lands_on(ui, id, body);
-    let (drawn, view) = (ui.bounds(id), ui.bounds("board-filters"));
+    let (drawn, view) = (ui.bounds(id), ui.bounds("issues-filters"));
     let pane = ui.bounds("issue-pane");
     assert!(
         drawn.left() >= view.left() && drawn.right() <= pane.left(),
@@ -233,7 +233,7 @@ fn tab_and_shift_tab_visit_every_card_of_scrolled_columns_in_order(cx: &mut Test
     ui.resize(1200., 500.);
     ui.wheel("board-column-0", 0., 700.);
     ui.wheel("board-column-1", 0., 400.);
-    ui.tab_to("board-filter-text");
+    ui.tab_to("issues-status");
 
     for (column, cards) in [&first, &second].into_iter().enumerate() {
         for key in cards {
@@ -251,7 +251,7 @@ fn tab_and_shift_tab_visit_every_card_of_scrolled_columns_in_order(cx: &mut Test
         }
     }
     ui.press("shift-tab");
-    assert_eq!(ui.focused_id().as_deref(), Some("board-filter-text"));
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-status"));
 
     ui.tab_to("board-count");
     ui.wheel("board-column-1", 0., -5_000.);
@@ -271,13 +271,13 @@ fn tab_enters_a_scrolled_backlog_at_its_first_row_and_shift_tab_at_its_end(
 ) {
     let (mut ui, rows) = tall_backlog(cx);
     ui.resize(1200., 500.);
-    ui.tab_to("board-filter-text");
+    ui.tab_to("issues-status");
     ui.wheel("backlog-sections", 0., 700.);
 
     ui.press("tab");
     lands_on(&mut ui, &row_of(&rows[0]), "backlog-sections");
     ui.press("shift-tab");
-    assert_eq!(ui.focused_id().as_deref(), Some("board-filter-text"));
+    assert_eq!(ui.focused_id().as_deref(), Some("issues-status"));
 
     ui.tab_to("backlog-count");
     ui.wheel("backlog-sections", 0., -5_000.);

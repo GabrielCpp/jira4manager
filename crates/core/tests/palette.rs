@@ -264,7 +264,7 @@ fn clear_filters_is_listed_only_while_a_filter_is_on_and_clears_it() {
     choose(&harness, "clear-filters");
 
     assert!(closed(&harness));
-    assert!(!support::toolbar_view(&harness).types.ticked);
+    assert!(!support::toolbar_view(&harness).filters.types.ticked);
     open(&harness);
     assert!(!offers(&harness, "clear-filters"));
 }

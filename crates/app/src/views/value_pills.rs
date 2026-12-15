@@ -39,10 +39,7 @@ pub enum Bar {
 impl Bar {
     #[must_use]
     pub fn prefix(self) -> &'static str {
-        match self {
-            Self::Issues => "issues",
-            Self::Board => "board",
-        }
+        "issues"
     }
 }
 
@@ -128,48 +125,32 @@ pub enum Part<'a> {
     ModeAll,
     Hint,
     Group(&'a str),
-    Count(&'a str),
 }
 
 #[must_use]
-pub fn part_id(bar: Bar, pill: Pill, part: Part) -> String {
+pub fn part_id(_bar: Bar, pill: Pill, part: Part) -> String {
     let slug = pill.slug();
-    let base = match bar {
-        Bar::Issues => format!("issues-{slug}"),
-        Bar::Board => format!("board-pill-{slug}"),
-    };
-    let issues = bar == Bar::Issues;
     let tail = match part {
         Part::Button => String::new(),
-        Part::Remove if issues => "-clear".to_owned(),
-        Part::Remove => "-remove".to_owned(),
-        Part::List if issues => "-options".to_owned(),
-        Part::List => "-list".to_owned(),
-        Part::Value(token) if issues => format!("-option-{token}"),
-        Part::Value(token) => format!("-value-{token}"),
-        Part::Search if issues => "-find".to_owned(),
-        Part::Search => "-search".to_owned(),
+        Part::Remove => "-clear".to_owned(),
+        Part::List => "-options".to_owned(),
+        Part::Value(token) => format!("-option-{token}"),
+        Part::Search => "-find".to_owned(),
         Part::Loading => "-loading".to_owned(),
-        Part::Nothing if issues => "-none".to_owned(),
-        Part::Nothing => "-nothing".to_owned(),
+        Part::Nothing => "-none".to_owned(),
         Part::Empty => "-empty".to_owned(),
         Part::Reason => "-reason".to_owned(),
         Part::Retry => "-retry".to_owned(),
         Part::Footer => "-footer".to_owned(),
-        Part::FooterClear if issues => "-footer-clear".to_owned(),
-        Part::FooterClear => "-clear".to_owned(),
+        Part::FooterClear => "-footer-clear".to_owned(),
         Part::Heading => "-heading".to_owned(),
-        Part::Mode if issues => "-match".to_owned(),
-        Part::Mode => "-mode".to_owned(),
-        Part::ModeAny if issues => "-match-any".to_owned(),
-        Part::ModeAny => "-mode-any".to_owned(),
-        Part::ModeAll if issues => "-match-all".to_owned(),
-        Part::ModeAll => "-mode-all".to_owned(),
+        Part::Mode => "-match".to_owned(),
+        Part::ModeAny => "-match-any".to_owned(),
+        Part::ModeAll => "-match-all".to_owned(),
         Part::Hint => "-hint".to_owned(),
         Part::Group(slug) => format!("-group-{slug}"),
-        Part::Count(token) => format!("{}-count", part_id(bar, pill, Part::Value(token))),
     };
-    format!("{base}{tail}")
+    format!("issues-{slug}{tail}")
 }
 
 #[must_use]

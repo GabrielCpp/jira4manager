@@ -32,7 +32,7 @@ use support::{
     IN_PROGRESS, assert_toast_clears_after, assert_toast_clears_at_four_seconds, captured_log,
     count, message_text, open_row, pane_view, pick_status, rate_limited, refresh_done,
     refresh_over_a_held_backlog_page, requests_to, select, select_project, settle_refresh,
-    signed_out_quietly, type_id,
+    signed_out_quietly, tick_bar_type,
 };
 
 const SPRINT: &str = "Sprint";
@@ -546,33 +546,25 @@ fn a_filtered_backlog_changes_both_numbers_on_both_headers() {
     empty_backlog(&fake, &mix);
     let harness = backlog_open(&fake, "CASE");
     let filters = backlog_view(&harness).bar.unwrap().filters;
-    harness.send(Intent::ChooseType {
-        id: type_id(filters, "Task"),
-    });
+    tick_bar_type(&harness, &filters, "Task");
     let key = &mix.keys[6];
 
     move_to(&harness, key, BACKLOG);
     answered(&harness, key);
 
     let sprint = drawn_section(&harness, "Sprint 15");
-    assert_eq!(sprint.count_text, "0 of 2 issues");
+    assert_eq!(sprint.count_text, "0 issues");
     assert_eq!(sprint.no_match.as_deref(), Some(copy::SECTION_NO_MATCH));
     assert_eq!(sprint.rows, []);
-    assert_eq!(
-        drawn_section(&harness, "Backlog").count_text,
-        "1 of 1 issue"
-    );
+    assert_eq!(drawn_section(&harness, "Backlog").count_text, "1 issue");
 
     move_to(&harness, key, TO_15);
     answered(&harness, key);
 
-    assert_eq!(
-        drawn_section(&harness, "Sprint 15").count_text,
-        "1 of 3 issues"
-    );
+    assert_eq!(drawn_section(&harness, "Sprint 15").count_text, "1 issue");
     let backlog = drawn_section(&harness, "Backlog");
     assert_eq!(backlog.count_text, "0 issues");
-    assert_eq!(backlog.empty.as_deref(), Some(copy::BACKLOG_EMPTY));
+    assert_eq!(backlog.no_match.as_deref(), Some(copy::SECTION_NO_MATCH));
 }
 
 #[test]

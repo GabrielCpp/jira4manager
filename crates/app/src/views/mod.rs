@@ -17,6 +17,7 @@ pub mod create_fields;
 pub mod create_inputs;
 pub mod description;
 pub mod detail_pane;
+pub mod dimmed;
 pub mod drawn_page;
 pub mod due_focus;
 pub mod edge_scroll;

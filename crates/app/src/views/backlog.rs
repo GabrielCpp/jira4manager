@@ -21,6 +21,7 @@ use crate::views::backlog_menu::{self, MenuControls};
 use crate::views::board_bar::{self, BarControls};
 use crate::views::body_walk::Spot;
 use crate::views::detail_pane::{LEADING_SHRINK, browser_button};
+use crate::views::dimmed;
 use crate::views::drawn_page::DrawnPage;
 use crate::views::edge_scroll::{EdgeScroll, Target};
 use crate::views::filter::no_match_line;
@@ -55,7 +56,6 @@ enum Slot {
     Row(usize, usize),
     Empty(usize),
     End(usize),
-    SectionNoMatch(usize),
     Footer,
     Line,
     NoMatch,
@@ -67,11 +67,8 @@ impl Slot {
         match self {
             Self::Head(at) => section(content, at).map(|section| section.id.clone()),
             Self::Row(at, row) => row_of(content, at, row).map(|row| row.key.clone()),
-            Self::SectionNoMatch(at) => {
-                section(content, at).map(|section| format!("{}-no-match", section.id))
-            }
             Self::Footer => Some(BROWSER_ID.to_owned()),
-            Self::NoMatch => Some("backlog-no-match".to_owned()),
+            Self::NoMatch => Some("backlog-list-empty".to_owned()),
             Self::End(at) => section(content, at)
                 .and_then(|section| section.end.as_ref())
                 .map(|end| list_end::more_id(end.list)),
@@ -84,22 +81,18 @@ impl Slot {
         match self {
             Self::Head(at) => section(content, at).map(|section| section.id.clone()),
             Self::Empty(at) => section(content, at)
-                .filter(|section| section.empty.is_some())
+                .filter(|section| section.empty.is_some() || section.no_match.is_some())
                 .map(|section| format!("{}-empty", section.id)),
             Self::End(_) | Self::Ended => self.key(content),
-            Self::Row(..) | Self::SectionNoMatch(_) | Self::Footer | Self::Line | Self::NoMatch => {
-                None
-            }
+            Self::Row(..) | Self::Footer | Self::Line | Self::NoMatch => None,
         }
     }
 
     fn section_key(self, content: &BacklogContent) -> Option<SectionKey> {
         match self {
-            Self::Head(at)
-            | Self::Row(at, _)
-            | Self::Empty(at)
-            | Self::End(at)
-            | Self::SectionNoMatch(at) => section(content, at).map(|section| section.key),
+            Self::Head(at) | Self::Row(at, _) | Self::Empty(at) | Self::End(at) => {
+                section(content, at).map(|section| section.key)
+            }
             Self::Footer | Self::Line | Self::NoMatch | Self::Ended => None,
         }
     }
@@ -110,10 +103,7 @@ impl Slot {
             Self::Row(at, row) => control_row(control)
                 .zip(row_of(content, at, row))
                 .is_some_and(|(key, row)| key == row.key.as_str()),
-            Self::SectionNoMatch(at) => section(content, at).is_some_and(|section| {
-                control.strip_prefix(&section.id) == Some("-no-match-clear")
-            }),
-            Self::NoMatch => control == "backlog-no-match-clear",
+            Self::NoMatch => control == "backlog-clear-filters",
             Self::Footer => control == BROWSER_ID,
             Self::End(at) => section(content, at)
                 .and_then(|section| section.end.as_ref())
@@ -163,12 +153,8 @@ fn section_slots(sections: &[SectionView]) -> Vec<Slot> {
     for (at, section) in sections.iter().enumerate() {
         slots.push(Slot::Head(at));
         slots.extend((0..section.rows.len()).map(|row| Slot::Row(at, row)));
-        slots.extend(section.empty.is_some().then_some(Slot::Empty(at)));
         slots.extend(
-            section
-                .no_match
-                .is_some()
-                .then_some(Slot::SectionNoMatch(at)),
+            (section.empty.is_some() || section.no_match.is_some()).then_some(Slot::Empty(at)),
         );
         slots.extend(section.end.is_some().then_some(Slot::End(at)));
     }
@@ -584,18 +570,12 @@ impl Drawing {
             }),
             Slot::Row(at, row) => row_of(content, at, row).map(|row| self.line_of(row, cx)),
             Slot::Empty(at) => section(content, at).and_then(|held| {
-                let line = held.empty.as_deref()?;
+                let line = held.empty.as_deref().or(held.no_match.as_deref())?;
                 Some(section_line(&format!("{}-empty", held.id), line, cx))
             }),
             Slot::End(at) => section(content, at)
                 .and_then(|held| held.end.as_ref())
                 .map(|end| section_end(end, handle, cx)),
-            Slot::SectionNoMatch(at) => section(content, at).and_then(|held| {
-                let id = format!("{}-no-match", held.id);
-                let line = held.no_match.as_deref()?;
-                let drawn = no_match_line(&id, line, handle, &self.pending, cx);
-                Some(drawn.pl_8().py_1().into_any_element())
-            }),
             Slot::Footer => Some(footer(&self.shown.project_key, handle, cx)),
             Slot::Line => match content {
                 BacklogContent::Kanban(held) => held
@@ -606,10 +586,17 @@ impl Drawing {
             },
             Slot::NoMatch => match content {
                 BacklogContent::Kanban(held) => held.no_match.as_deref().map(|line| {
-                    no_match_line("backlog-no-match", line, handle, &self.pending, cx)
-                        .px_2()
-                        .py_1()
-                        .into_any_element()
+                    no_match_line(
+                        "backlog-list-empty",
+                        "backlog-clear-filters",
+                        line,
+                        handle,
+                        &self.pending,
+                        cx,
+                    )
+                    .px_2()
+                    .py_1()
+                    .into_any_element()
                 }),
                 _ => None,
             },
@@ -824,8 +811,8 @@ fn list(
         shown: Rc::clone(&shown),
         fit: RowFit::of(controls.list_width),
         head_fit: HeadFit::of(controls.list_width),
-        press: Rc::clone(controls.bar.pills.label_press),
-        pending: Rc::clone(controls.bar.pills.pending),
+        press: Rc::clone(controls.bar.inputs.pills.label_press),
+        pending: Rc::clone(controls.bar.inputs.pills.pending),
         handle: Rc::clone(handle),
         menu_controls: controls.menu.clone(),
         moves: controls.scroll.moves.clone(),
@@ -874,6 +861,7 @@ fn list(
         })
         .child(rows)
         .child(layer);
+    let area = dimmed::dimmed(area, backlog.bar.as_ref().is_some_and(|bar| bar.dimmed), id);
     let scrolled = controls.scroll.rows();
     drop_zone(area, shown, scrolled, &controls.scroll.moves, handle).into_any_element()
 }

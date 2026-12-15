@@ -293,9 +293,9 @@ fn the_arrows_and_h_j_k_l_select_skipping_empty_columns_and_stopping_at_the_edge
     assert_eq!(calls_sent(&ui), []);
     assert!(!ui.has("pane-status"));
 
-    ui.focus_node("board-filter-text");
+    ui.focus_node("issues-filter-text");
     ui.press("down");
-    focus_is(&mut ui, "board-filter-text");
+    focus_is(&mut ui, "issues-filter-text");
 }
 
 #[gpui::test]
@@ -639,7 +639,7 @@ fn a_toast_that_expires_under_the_focus_hands_it_back_or_leaves_it_on_the_body(
     fake.refuse_next_on(Call::Transitions, &first, 503);
     ui.press("shift-right");
     settled(&mut ui, &first);
-    ui.focus_node("board-filter-text");
+    ui.focus_node("issues-filter-text");
     ui.focus_node("message-dismiss");
     ui.press("enter");
     ui.activate("enter");

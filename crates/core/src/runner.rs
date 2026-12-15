@@ -41,7 +41,9 @@ use crate::state::detail_pane::PARENT_ID;
 use crate::state::filter::{
     epic_type_ids, is_standard, lacks_levels, levelled_epic_types, levelled_types,
 };
+use crate::state::filtered::Filtered;
 use crate::state::groups::StatusBook;
+use crate::state::issue_filter::IssueFilter;
 use crate::state::issue_list::{Appended, IssueList};
 use crate::state::issue_values::{self, OfferedValue};
 use crate::state::paged_list::PageAnswer;
@@ -1291,14 +1293,19 @@ impl Executor {
         let wanted = sprint.is_none() && !asked.statuses_held && !status_ids.is_empty();
         let query = (!status_ids.is_empty()).then_some(BoardQuery::Cards {
             kind: line.kind,
-            query: BoardIssueQuery { list, status_ids },
+            query: BoardIssueQuery {
+                clauses: Vec::new(),
+                list,
+                status_ids,
+            },
+            filter: IssueFilter::default(),
         });
         let head = BoardHead {
             line,
             columns,
             sprint,
         };
-        Ok((BoardAnswer::Cards(head, query), wanted))
+        Ok((BoardAnswer::Cards(head, query.map(Box::new)), wanted))
     }
 
     async fn active_sprint(
@@ -1920,6 +1927,7 @@ impl Executor {
             let result = match &query {
                 PageQuery::Issues(query) => self.list_page(query, token.as_deref()).await,
                 PageQuery::Rows(query) => self.rows_page(query, token.as_deref()).await,
+                PageQuery::Candidates(query) => self.candidates_page(query, token.as_deref()).await,
                 PageQuery::Board(query) => self.board_page(query, token.as_deref()).await,
             };
             self.send(Msg::ListPage {
@@ -1942,6 +1950,26 @@ impl Executor {
         Ok(searched_page(page, query))
     }
 
+    async fn candidates_page(
+        &self,
+        query: &Filtered<IssueQuery>,
+        token: Option<&str>,
+    ) -> PageAnswer {
+        let api = self.api()?;
+        let plain = query.without_key();
+        let (page, fell_back) = read_keyed(query, plain.as_ref(), token, |wanted, cursor| {
+            let port = wanted.list.clone().with_clauses(wanted.filter.clauses());
+            let api = &api;
+            async move {
+                self.with_wait(Backoff::AsAsked, || api.search_page(&port, cursor))
+                    .await
+            }
+        })
+        .await?;
+        let (rows, next) = searched_page(page, &query.list);
+        Ok((rows, keyed_token(next, fell_back)))
+    }
+
     async fn board_page(&self, query: &BoardQuery, token: Option<&str>) -> PageAnswer {
         let api = self.api()?;
         let backoff = if query.growing() {
@@ -1949,56 +1977,30 @@ impl Executor {
         } else {
             Backoff::AsAsked
         };
-        let page = self
-            .with_wait(backoff, || async {
-                match query {
-                    BoardQuery::Cards { query, .. } => api.board_issues_page(query, token).await,
-                    BoardQuery::Section { query } | BoardQuery::Kanban { query, .. } => {
-                        api.section_page(query, token).await
-                    }
-                    BoardQuery::Search { search, .. } => {
-                        api.backlog_search_page(search, token).await
-                    }
-                }
-            })
-            .await?;
+        let plain = query.without_key();
+        let (page, fell_back) = read_keyed(query, plain.as_ref(), token, |wanted, cursor| {
+            let api = &api;
+            async move {
+                self.with_wait(backoff, || board_read(api, wanted, cursor))
+                    .await
+            }
+        })
+        .await?;
         let (mut rows, next) = token_page(page);
         rows.retain(|row| query.keeps(row));
-        Ok((rows, next))
+        Ok((rows, keyed_token(next, fell_back)))
     }
 
     async fn list_page(&self, query: &ListQuery, token: Option<&str>) -> PageAnswer {
         let api = self.api()?;
         let plain = query.without_key();
-        let (cursor, keyless) = match token.and_then(|held| held.strip_prefix(KEYLESS)) {
-            Some(rest) => (Some(rest), true),
-            None => (token, false),
-        };
-        let (page, fell_back) = if keyless {
-            (
-                self.list_search(&api, plain.as_ref().unwrap_or(query), cursor)
-                    .await?,
-                true,
-            )
-        } else {
-            match self.list_search(&api, query, cursor).await {
-                Err(error) => match keyless_retry(plain.as_ref(), cursor, &error) {
-                    Some(plain) => (self.list_search(&api, plain, None).await?, true),
-                    None => return Err(error),
-                },
-                Ok(page) => (page, false),
-            }
-        };
+        let (page, fell_back) = read_keyed(query, plain.as_ref(), token, |wanted, cursor| {
+            self.list_search(&api, wanted, cursor)
+        })
+        .await?;
         let (mut rows, next) = token_page(page);
         standard_only(&query.type_ids, &mut rows);
-        let next = next.map(|held| {
-            if fell_back {
-                format!("{KEYLESS}{held}")
-            } else {
-                held
-            }
-        });
-        Ok((rows, next))
+        Ok((rows, keyed_token(next, fell_back)))
     }
 
     async fn list_search(
@@ -2046,12 +2048,70 @@ impl Listed {
     }
 }
 
-fn keyless_retry<'a>(
-    plain: Option<&'a ListQuery>,
+fn keyless_retry<'a, Q>(
+    plain: Option<&'a Q>,
     cursor: Option<&str>,
     error: &JiraError,
-) -> Option<&'a ListQuery> {
+) -> Option<&'a Q> {
     plain.filter(|_| cursor.is_none() && error.status_code() == Some(400))
+}
+
+async fn read_keyed<'a, Q, T, F, Fut>(
+    query: &'a Q,
+    plain: Option<&'a Q>,
+    token: Option<&'a str>,
+    mut read: F,
+) -> Result<(T, bool), JiraError>
+where
+    F: FnMut(&'a Q, Option<&'a str>) -> Fut,
+    Fut: Future<Output = Result<T, JiraError>>,
+{
+    let (cursor, keyless) = match token.and_then(|held| held.strip_prefix(KEYLESS)) {
+        Some(rest) => (Some(rest), true),
+        None => (token, false),
+    };
+    if keyless {
+        return Ok((read(plain.unwrap_or(query), cursor).await?, true));
+    }
+    match read(query, cursor).await {
+        Err(error) => match keyless_retry(plain, cursor, &error) {
+            Some(plain) => Ok((read(plain, None).await?, true)),
+            None => Err(error),
+        },
+        Ok(page) => Ok((page, false)),
+    }
+}
+
+fn keyed_token(next: Option<String>, fell_back: bool) -> Option<String> {
+    next.map(|held| {
+        if fell_back {
+            format!("{KEYLESS}{held}")
+        } else {
+            held
+        }
+    })
+}
+
+async fn board_read(
+    api: &Arc<dyn JiraApi>,
+    query: &BoardQuery,
+    token: Option<&str>,
+) -> Result<SearchPage, JiraError> {
+    let clauses = query.filter().clauses();
+    match query {
+        BoardQuery::Cards { query, .. } => {
+            api.board_issues_page(&query.clone().with_clauses(clauses), token)
+                .await
+        }
+        BoardQuery::Section { query, .. } | BoardQuery::Kanban { query, .. } => {
+            api.section_page(&query.clone().with_clauses(clauses), token)
+                .await
+        }
+        BoardQuery::Search { search, .. } => {
+            api.backlog_search_page(&search.clone().with_clauses(&clauses), token)
+                .await
+        }
+    }
 }
 
 async fn read_by_offset<T, F, Fut>(
@@ -2292,7 +2352,10 @@ mod tests {
             keyless_retry(plain.as_ref(), None, &JiraError::status(500, Vec::new())),
             None
         );
-        assert_eq!(keyless_retry(None, None, &refused()), None);
+        assert_eq!(
+            keyless_retry::<crate::state::board_query::BoardQuery>(None, None, &refused()),
+            None
+        );
         assert_eq!(query_for("export").without_key(), None);
     }
 

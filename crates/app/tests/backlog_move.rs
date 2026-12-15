@@ -398,7 +398,7 @@ fn drag_to_a_point(ui: &mut Ui<'_>, key: &str, over: &str) -> Point<Pixels> {
 fn a_wheel_scroll_under_a_still_pointer_moves_the_mark_and_the_drop(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
     let mut ui = opened(cx, &fake);
-    ui.resize(1200., 520.);
+    ui.resize(1200., 484.);
     let key = &mix.keys[0];
     let at = drag_to_a_point(&mut ui, key, &row_of(&mix.keys[3]));
     marks_nothing(&mut ui);
@@ -441,7 +441,7 @@ fn a_drop_after_scrolling_the_own_section_under_the_pointer_sends_nothing(cx: &m
 fn a_drop_after_scrolling_no_section_under_the_pointer_sends_nothing(cx: &mut TestAppContext) {
     let (fake, mix) = mix_world();
     let mut ui = opened(cx, &fake);
-    ui.resize(1200., 505.);
+    ui.resize(1200., 469.);
     let last = row_of(&mix.keys[5]);
     let at = drag_to_a_point(&mut ui, &mix.keys[0], &last);
     let at = at + point(px(0.), ui.bounds(&last).size.height);

@@ -2,18 +2,22 @@ use jira_api::{
     IssueQuery, IssueRow, JiraError, ParentRef, PortScope, format_jira_time, parse_jira_time,
 };
 
+use super::issue_lists::refused_view;
 use super::list_end::{added_among, candidates_end, page_cmds};
 use super::membership::{Joining, ParentEnd, parent_save, under};
 use super::{AppModel, Cmd, Msg, PageQuery, Place};
 use crate::copy;
-use crate::snapshot::{CandidateRow, CandidatesView, Intent, ListEnd, ListId};
+use crate::snapshot::{CandidateRow, CandidatesView, Intent, ListEnd, ListId, TextBoxView};
 use crate::state::attach::{
     AttachPicker, Candidate, CandidateTypes, first_page_in, may_attach, press_reach, sift,
 };
 use crate::state::detail_pane::{PARENT_ID, Pane};
 use crate::state::epic_list::EpicPane;
+use crate::state::filtered::Filtered;
 use crate::state::highlight;
+use crate::state::issue_filter::IssueFilter;
 use crate::state::issue_list::RowValue;
+use crate::state::issue_lists::FilterState;
 use crate::state::kept_list::{KeptList, Paged};
 use crate::state::membership::{ParentMove, parent_since};
 use crate::state::message::Toast;
@@ -63,6 +67,9 @@ impl AppModel {
             Intent::ChooseAttachHighlight => return self.choose_attach_highlight(),
             Intent::ChooseAttachRow { token } => return self.choose_attach_row(&token),
             Intent::CloseAttachPicker => return self.drop_picker(),
+            Intent::SetCandidateText { text } => return self.set_candidate_text(&text),
+            Intent::ClearCandidateText => return self.clear_candidate_text(),
+            Intent::TryCandidatesAgain => return self.send_candidate_text(),
             _ => {}
         }
         Vec::new()
@@ -88,11 +95,11 @@ impl AppModel {
         }
     }
 
-    fn picker(&self) -> Option<&AttachPicker> {
+    pub(super) fn picker(&self) -> Option<&AttachPicker> {
         self.epic_pane.as_ref()?.picker.as_ref()
     }
 
-    fn picker_mut(&mut self) -> Option<&mut AttachPicker> {
+    pub(super) fn picker_mut(&mut self) -> Option<&mut AttachPicker> {
         self.epic_pane.as_mut()?.picker.as_mut()
     }
 
@@ -168,9 +175,8 @@ impl AppModel {
         let Some(picker) = self.picker_mut() else {
             return Vec::new();
         };
-        let Some(query) = picker.query() else {
-            let none = IssueQuery::new(&picker.project, &[], PortScope::Candidates);
-            picker.list = Some(KeptList::settled(none, generation));
+        let Some(query) = picker.asked() else {
+            picker.list = Some(KeptList::settled(none_asked(&picker.project), generation));
             return Vec::new();
         };
         let (list, asks) = KeptList::started_with(query, generation, press_reach());
@@ -214,7 +220,11 @@ impl AppModel {
             ListId::AddExisting,
             self.generation,
             asks,
-            |generation| list.query_of(generation).cloned().map(PageQuery::Rows),
+            |generation| {
+                list.query_of(generation)
+                    .cloned()
+                    .map(|query| PageQuery::Candidates(Box::new(query)))
+            },
         )
     }
 
@@ -234,7 +244,7 @@ impl AppModel {
         let Some(picker) = self.picker_mut() else {
             return Vec::new();
         };
-        let asks = match (picker.query(), picker.list.as_mut()) {
+        let asks = match (picker.asked(), picker.list.as_mut()) {
             (Some(query), Some(list)) => {
                 list.restart_with(query, generation, &mut next, press_reach())
             }
@@ -244,8 +254,7 @@ impl AppModel {
                 asks
             }
             (None, _) => {
-                let none = IssueQuery::new(&picker.project, &[], PortScope::Candidates);
-                picker.list = Some(KeptList::settled(none, generation));
+                picker.list = Some(KeptList::settled(none_asked(&picker.project), generation));
                 Vec::new()
             }
         };
@@ -254,11 +263,13 @@ impl AppModel {
     }
 
     pub(super) fn refresh_candidates(&mut self) -> Vec<Cmd> {
-        if self.picker().is_some() {
-            self.restart_candidates()
-        } else {
-            Vec::new()
-        }
+        let Some(picker) = self.picker_mut() else {
+            return Vec::new();
+        };
+        let sent = picker.sent();
+        picker.run.refresh(&sent);
+        picker.pause.stop();
+        self.restart_candidates()
     }
 
     pub(super) fn press_candidates_end(&mut self) -> Vec<Cmd> {
@@ -268,6 +279,9 @@ impl AppModel {
         let Some(picker) = self.picker() else {
             return Vec::new();
         };
+        if picker.run.dimmed() {
+            return Vec::new();
+        }
         match picker.types {
             CandidateTypes::Failed => return self.types_cmd(),
             CandidateTypes::Asking => return Vec::new(),
@@ -320,6 +334,7 @@ impl AppModel {
         else {
             return Vec::new();
         };
+        let error = result.as_ref().err().cloned();
         let result = result.map(|(rows, next)| (self.sift_candidates(rows, &epic, asked), next));
         let next = self.generation + 1;
         let Some(picker) = self.picker_mut() else {
@@ -331,15 +346,30 @@ impl AppModel {
         let Some(paged) = list.page_to_goal(generation, token, result) else {
             return Vec::new();
         };
+        let state = picker.run.state();
+        let filtering = state == FilterState::Filtering;
         let mut failed = false;
+        let mut refused = None;
         let asks = match paged {
-            Paged::Shown(asks) => asks,
-            Paged::Restart(asks) => {
-                if list.restart.as_ref().is_some_and(first_page_in) && list.land() {
-                    picker.landed += 1;
-                    picker.highlight = None;
+            Paged::Shown(asks) => {
+                if filtering && first_page_in(&list.shown) {
+                    picker.run.landed();
+                } else if filtering && matches!(list.shown.phase, Phase::FailedEmpty { .. }) {
+                    refused = error;
                 }
                 asks
+            }
+            Paged::Restart(asks) => {
+                let waiting = matches!(state, FilterState::Waiting { .. });
+                if !waiting && picker.land_restart() && filtering {
+                    picker.run.landed();
+                }
+                asks
+            }
+            Paged::RestartFailed { .. } if filtering => {
+                refused = error;
+                failed = true;
+                list.drop_restart(next)
             }
             Paged::RestartFailed { .. } => {
                 list.fail_restart(next);
@@ -347,17 +377,23 @@ impl AppModel {
                 Vec::new()
             }
         };
+        let unrefused_failure = failed && refused.is_none();
+        if let Some(error) = refused
+            && let Some(picker) = self.picker_mut()
+        {
+            picker.run.refuse(copy::filter_refusal_line(&error));
+        }
         if failed {
             self.generation = next;
-            if let Some((activity, _)) = self.live_epics() {
-                activity.failed_since_start = true;
-            }
+        }
+        if unrefused_failure && let Some((activity, _)) = self.live_epics() {
+            activity.failed_since_start = true;
         }
         self.settle_attach_highlight();
         self.candidates_cmds(asks)
     }
 
-    fn settle_attach_highlight(&mut self) {
+    pub(super) fn settle_attach_highlight(&mut self) {
         let held = self.picker().and_then(|picker| picker.highlight.as_deref());
         let next = highlight::settle(&self.picker_tokens(), held);
         if let Some(picker) = self.picker_mut() {
@@ -383,6 +419,9 @@ impl AppModel {
     }
 
     fn choose_attach_highlight(&mut self) -> Vec<Cmd> {
+        if self.picker().is_none_or(|picker| !picker.run.idle()) {
+            return Vec::new();
+        }
         let held = self.picker().and_then(|picker| picker.highlight.clone());
         held.map_or_else(Vec::new, |token| self.choose_attach_row(&token))
     }
@@ -588,6 +627,7 @@ impl AppModel {
             .iter()
             .map(|candidate| candidate.row.key.as_str())
             .collect();
+        let dimmed = picker.run.dimmed();
         let end = candidates_end(picker, drawn.len());
         let list = picker.list.as_ref();
         let waiting = matches!(end.as_ref().map(|view| &view.end), Some(ListEnd::Loading));
@@ -597,7 +637,9 @@ impl AppModel {
             || list.is_some_and(|kept| {
                 kept.restart.is_none() && matches!(kept.shown.phase, Phase::FailedEmpty { .. })
             });
-        let count = if failed_first {
+        let count = if dimmed {
+            copy::FILTERING.to_owned()
+        } else if failed_first {
             copy::NO_COUNT.to_owned()
         } else if waiting || list.is_none() {
             copy::LOADING.to_owned()
@@ -605,9 +647,15 @@ impl AppModel {
             let whole = list.is_some_and(|kept| kept.shown.is_whole());
             copy::issues_counted(drawn.len(), !whole || refresh_failed)
         };
-        let nothing = list
-            .filter(|kept| kept.shown.is_whole() && drawn.is_empty() && !refresh_failed)
+        let empty =
+            list.filter(|kept| kept.shown.is_whole() && drawn.is_empty() && !refresh_failed);
+        let filtered = empty.is_some_and(|kept| !kept.shown.query.filter.is_empty());
+        let nothing = empty
+            .filter(|_| !filtered)
             .map(|_| copy::NO_OPEN_ISSUE_TO_ADD.to_owned());
+        let no_match = empty
+            .filter(|_| filtered)
+            .map(|_| copy::NO_MATCH.to_owned());
         let added = list.and_then(|kept| added_among(ListId::AddExisting, kept, &drawn));
         let named = pane.title.clone().unwrap_or_else(|| epic.key.clone());
         let rows = candidates
@@ -623,9 +671,24 @@ impl AppModel {
             count_quiet: list.is_some_and(KeptList::in_flight),
             rows,
             nothing,
+            no_match,
+            text: TextBoxView {
+                text: picker.text.clone(),
+                revision: picker.revision,
+                enabled: true,
+            },
+            refused: refused_view(&picker.run, false),
+            dimmed,
             end,
             added,
             landed: picker.landed,
         }))
     }
+}
+
+fn none_asked(project: &str) -> Filtered<IssueQuery> {
+    Filtered::new(
+        IssueQuery::new(project, &[], PortScope::Candidates),
+        IssueFilter::default(),
+    )
 }

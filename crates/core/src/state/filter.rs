@@ -1,10 +1,8 @@
-use jira_api::{IssueRow, IssueType, ParentType};
+use jira_api::{IssueType, ParentType};
 
 use super::issue_filter::IssueFilter;
 use super::search_text::SearchText;
-use super::value_filters::{Pill, ValueFilters};
-use crate::copy;
-use crate::snapshot::TypeChip;
+use super::value_filters::ValueFilters;
 
 pub const EPIC_LEVEL: i32 = 1;
 pub const EPIC_PARENT: ParentType = ParentType {
@@ -12,37 +10,11 @@ pub const EPIC_PARENT: ParentType = ParentType {
 };
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filters {
-    pub type_id: Option<String>,
     pub type_ids: Vec<String>,
     pub types_open: bool,
     pub text: String,
     pub values: ValueFilters,
     pub revision: u64,
-}
-
-#[must_use]
-pub fn type_chips<'a>(
-    offered: impl IntoIterator<Item = &'a IssueType>,
-    chosen: Option<&str>,
-) -> Vec<TypeChip> {
-    let all = TypeChip {
-        id: None,
-        name: copy::ALL_TYPES.to_string(),
-        letter: "A".to_string(),
-        selected: chosen.is_none(),
-    };
-    let typed = offered.into_iter().map(|kind| TypeChip {
-        id: Some(kind.id.clone()),
-        name: kind.name.clone(),
-        letter: kind
-            .name
-            .chars()
-            .next()
-            .map(|first| first.to_uppercase().collect())
-            .unwrap_or_default(),
-        selected: chosen == Some(kind.id.as_str()),
-    });
-    std::iter::once(all).chain(typed).collect()
 }
 
 #[must_use]
@@ -125,10 +97,7 @@ pub fn is_standard(kind: &IssueType) -> bool {
 impl Filters {
     #[must_use]
     pub fn active(&self) -> bool {
-        self.type_id.is_some()
-            || !self.type_ids.is_empty()
-            || !self.text.trim().is_empty()
-            || self.values.active()
+        !self.type_ids.is_empty() || !self.text.trim().is_empty() || self.values.active()
     }
 
     #[must_use]
@@ -147,32 +116,9 @@ impl Filters {
     }
 
     pub fn clear_except_text(&mut self) {
-        self.type_id = None;
         self.type_ids.clear();
         self.types_open = false;
         self.values.reset();
-    }
-
-    #[must_use]
-    pub fn needle(&self) -> Option<String> {
-        needle_of(&self.text)
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn matches(&self, row: &IssueRow) -> bool {
-        self.matches_with(row, self.needle().as_deref())
-    }
-
-    #[must_use]
-    pub fn matches_with(&self, row: &IssueRow, needle: Option<&str>) -> bool {
-        self.matches_except(row, needle, None)
-    }
-
-    fn matches_type(&self, row: &IssueRow) -> bool {
-        self.type_id.as_ref().is_none_or(|id| {
-            row.fields.issuetype.as_ref().map(|kind| kind.id.as_str()) == Some(id.as_str())
-        })
     }
 
     pub fn tick_type(&mut self, id: &str, offered: &[IssueType]) {
@@ -190,24 +136,6 @@ impl Filters {
             });
         }
     }
-
-    #[must_use]
-    pub fn matches_except(
-        &self,
-        row: &IssueRow,
-        needle: Option<&str>,
-        except: Option<Pill>,
-    ) -> bool {
-        self.matches_type(row)
-            && self.values.passes_except(row, except)
-            && matches_text(row, needle)
-    }
-}
-
-pub(crate) fn matches_text(row: &IssueRow, needle: Option<&str>) -> bool {
-    needle.is_none_or(|needle| {
-        contains_needle(&row.key, needle) || contains_needle(&row.fields.summary, needle)
-    })
 }
 
 #[cfg(test)]
@@ -243,7 +171,6 @@ mod tests {
         assert_eq!(names(1), ["Saga", "Initiative"]);
     }
     use crate::state::value_filters::{Pill, ValueKey};
-    use crate::test_rows::row_with;
 
     fn kind(subtask: bool, level: Option<i32>) -> IssueType {
         IssueType {
@@ -254,37 +181,11 @@ mod tests {
         }
     }
 
-    fn typed(mut row: IssueRow, id: &str) -> IssueRow {
-        row.fields.issuetype = Some(IssueType {
-            id: id.to_string(),
-            name: id.to_string(),
-            hierarchy_level: Some(0),
-            subtask: false,
-        });
-        row
-    }
-
     fn with_text(text: &str) -> Filters {
         Filters {
             text: text.to_string(),
             ..Filters::default()
         }
-    }
-
-    fn shown(filters: &Filters, rows: &[IssueRow]) -> Vec<String> {
-        rows.iter()
-            .filter(|row| filters.matches(row))
-            .map(|row| row.key.clone())
-            .collect()
-    }
-
-    fn case_rows() -> Vec<IssueRow> {
-        vec![
-            row_with("CASE-1", "Login fails", "To Do"),
-            row_with("CASE-12", "Export", "To Do"),
-            row_with("CASE-2", "Case study", "To Do"),
-            row_with("CASE-3", "Other", "To Do"),
-        ]
     }
 
     #[test]
@@ -298,71 +199,16 @@ mod tests {
     }
 
     #[test]
-    fn the_text_matches_key_and_summary_ignoring_case_and_surrounding_blanks() {
-        let rows = case_rows();
-
-        for text in ["case-1", "CASE-1", "  case-1  "] {
-            assert_eq!(shown(&with_text(text), &rows), ["CASE-1", "CASE-12"]);
-        }
-        assert_eq!(shown(&with_text("login"), &rows), ["CASE-1"]);
-        assert_eq!(shown(&with_text("study"), &rows), ["CASE-2"]);
-    }
-
-    #[test]
-    fn the_text_reads_the_key_and_the_summary_apart() {
-        let rows = vec![row_with("CASE-1", "2 fails", "To Do")];
-
-        assert_eq!(shown(&with_text("1 2"), &rows).len(), 0);
-    }
-
-    #[test]
-    fn blank_only_text_is_no_filter_and_keeps_every_row() {
-        let rows = case_rows();
-        let blank = with_text("   ");
-
-        assert!(!blank.active());
-        assert_eq!(shown(&blank, &rows).len(), 4);
-    }
-
-    #[test]
     fn a_filter_is_active_for_a_type_or_for_text_with_a_character() {
         assert!(!Filters::default().active());
         assert!(with_text(" x ").active());
         assert!(
             Filters {
-                type_id: Some("1".to_string()),
+                type_ids: vec!["1".to_string()],
                 ..Filters::default()
             }
             .active()
         );
-    }
-
-    #[test]
-    fn the_type_matches_the_rows_own_type_id_and_ands_with_the_text() {
-        let rows = vec![
-            typed(row_with("CASE-1", "Login", "To Do"), "10"),
-            typed(row_with("CASE-2", "Login", "To Do"), "11"),
-            typed(row_with("CASE-3", "Other", "To Do"), "10"),
-        ];
-        let both = Filters {
-            type_id: Some("10".to_string()),
-            text: "login".to_string(),
-            revision: 0,
-            values: ValueFilters::default(),
-            ..Filters::default()
-        };
-
-        assert_eq!(shown(&both, &rows), ["CASE-1"]);
-        let mut untyped = row_with("CASE-4", "Login", "To Do");
-        untyped.fields.issuetype = None;
-        assert!(!both.matches(&untyped));
-    }
-
-    #[test]
-    fn the_case_fold_follows_unicode() {
-        let rows = vec![row_with("CASE-1", "Été", "To Do")];
-
-        assert_eq!(shown(&with_text("ÉTÉ"), &rows), ["CASE-1"]);
     }
 
     #[test]
@@ -392,7 +238,7 @@ mod tests {
     #[test]
     fn reset_clears_both_filters_and_moves_the_revision() {
         let mut filters = Filters {
-            type_id: Some("1".to_string()),
+            type_ids: vec!["1".to_string()],
             text: "x".to_string(),
             values: ValueFilters::default(),
             revision: 4,
@@ -406,45 +252,12 @@ mod tests {
 
         filters.reset();
 
-        assert_eq!(filters.type_id, None);
+        assert_eq!(filters.type_ids, Vec::<String>::new());
         assert_eq!(filters.text, "");
         assert_eq!(filters.revision, 5);
         assert!(!filters.values.active());
         assert_eq!(filters.values.open, None);
         assert!(filters.values.search_revision > search_revision);
-    }
-
-    #[test]
-    fn the_chips_lead_with_all_types_and_select_the_chosen_one() {
-        let offered = [named("1", "bug", Some(0)), named("2", "Story", Some(0))];
-
-        let chips = type_chips(&offered, Some("2"));
-
-        let shown: Vec<(&str, &str, bool)> = chips
-            .iter()
-            .map(|chip| (chip.name.as_str(), chip.letter.as_str(), chip.selected))
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                ("All types", "A", false),
-                ("bug", "B", false),
-                ("Story", "S", true)
-            ]
-        );
-        assert!(type_chips(&offered, None)[0].selected);
-    }
-
-    #[test]
-    fn a_ticked_value_makes_the_filters_active_and_narrows_the_rows() {
-        let mut filters = Filters::default();
-        filters.values.tick_label("ui");
-        let mut labelled = row_with("CASE-1", "a", "To Do");
-        labelled.fields.labels = vec!["ui".to_string()];
-        let rows = vec![labelled, row_with("CASE-2", "b", "To Do")];
-
-        assert!(filters.active());
-        assert_eq!(shown(&filters, &rows), ["CASE-1"]);
     }
 
     fn named(id: &str, name: &str, level: Option<i32>) -> IssueType {

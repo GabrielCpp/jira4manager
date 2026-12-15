@@ -21,7 +21,7 @@ use jira_api::world::ScreenKind;
 use jira_api::{FieldError, JiraError};
 use support::{
     MILLI, assert_token_stays_out, captured_log, count, just_under, message_text, offered,
-    offered_id, pane_view, pick_status, picker_disabled, token_echoes, type_text,
+    offered_id, pane_view, pick_status, picker_disabled, token_echoes,
 };
 
 const TO_DO: usize = 0;
@@ -625,9 +625,9 @@ fn an_empty_column_shows_the_drop_line_only_while_another_column_draws_a_card() 
     assert!(movable(&board.harness));
     assert_eq!(drop_lines(&board.harness), [None, None, line.clone()]);
 
-    type_text(&board.harness, "Show the case timeline");
-    assert_eq!(drop_lines(&board.harness), [None, None, line.clone()]);
-    type_text(&board.harness, "nothing matches this");
+    support::filter_by_text(&board.harness, "Show the case timeline");
+    assert_eq!(drop_lines(&board.harness), [None, None, None]);
+    support::filter_by_text(&board.harness, "nothing matches this");
     assert_eq!(drop_lines(&board.harness), [None, None, None]);
 
     let fake = FakeJira::mockup_world();

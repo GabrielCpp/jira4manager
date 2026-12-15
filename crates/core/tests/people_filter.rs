@@ -31,7 +31,7 @@ fn people_reads(fake: &FakeJira) -> Vec<String> {
 }
 
 fn listed(harness: &CoreHarness) -> Vec<(String, String, bool)> {
-    match toolbar_view(harness).assignee.list {
+    match toolbar_view(harness).filters.assignee.list {
         PeopleView::Listed { people, .. } => people
             .into_iter()
             .map(|person| (person.id, person.name, person.ticked))
@@ -48,7 +48,7 @@ fn names(harness: &CoreHarness) -> Vec<String> {
 }
 
 fn open_assignee(harness: &CoreHarness) {
-    if toolbar_view(harness).assignee.list == PeopleView::Closed {
+    if toolbar_view(harness).filters.assignee.list == PeopleView::Closed {
         harness.send(Intent::ToggleAssigneeList);
         harness.settle();
     }
@@ -83,7 +83,10 @@ fn the_first_open_reads_every_page_and_shows_none_of_them_early() {
     harness.send(Intent::ToggleAssigneeList);
     harness.settle();
 
-    assert_eq!(toolbar_view(&harness).assignee.list, PeopleView::Loading);
+    assert_eq!(
+        toolbar_view(&harness).filters.assignee.list,
+        PeopleView::Loading
+    );
     assert!(!issues_view(&harness).dimmed);
     assert_eq!(open_jqls(&fake).len(), searches);
 
@@ -109,7 +112,7 @@ fn a_later_open_sends_nothing_and_a_refresh_makes_the_next_open_read_from_the_st
     harness.settle();
     assert_eq!(people_reads(&fake).len(), reads);
     assert!(matches!(
-        toolbar_view(&harness).assignee.list,
+        toolbar_view(&harness).filters.assignee.list,
         PeopleView::Listed { .. }
     ));
 
@@ -136,7 +139,10 @@ fn a_held_read_is_not_started_twice_and_a_refresh_starts_over() {
     harness.send(Intent::ToggleAssigneeList);
     harness.settle();
     assert_eq!(people_reads(&fake), reads);
-    assert_eq!(toolbar_view(&harness).assignee.list, PeopleView::Loading);
+    assert_eq!(
+        toolbar_view(&harness).filters.assignee.list,
+        PeopleView::Loading
+    );
 
     harness.send(Intent::Refresh);
     harness.settle();
@@ -147,7 +153,7 @@ fn a_held_read_is_not_started_twice_and_a_refresh_starts_over() {
     let after = people_reads(&fake);
     assert!(after.iter().filter(|detail| detail.is_empty()).count() >= 2);
     assert!(matches!(
-        toolbar_view(&harness).assignee.list,
+        toolbar_view(&harness).filters.assignee.list,
         PeopleView::Listed { .. }
     ));
 }
@@ -163,7 +169,10 @@ fn a_page_that_fails_closes_the_picker_raises_a_people_line_and_leaves_a_running
     harness.send(Intent::ToggleAssigneeList);
     harness.settle();
 
-    assert_eq!(toolbar_view(&harness).assignee.list, PeopleView::Closed);
+    assert_eq!(
+        toolbar_view(&harness).filters.assignee.list,
+        PeopleView::Closed
+    );
     let line = refused(&harness).unwrap();
     assert_eq!(line.source, LineSource::People);
     assert_eq!(line.message, "Jira did not answer in time.");
@@ -190,7 +199,10 @@ fn a_list_longer_than_the_page_limit_is_a_failure_and_never_a_partial_list() {
     harness.send(Intent::ToggleAssigneeList);
     harness.settle();
 
-    assert_eq!(toolbar_view(&harness).assignee.list, PeopleView::Closed);
+    assert_eq!(
+        toolbar_view(&harness).filters.assignee.list,
+        PeopleView::Closed
+    );
     let line = refused(&harness).unwrap();
     assert_eq!(line.source, LineSource::People);
     assert_eq!(line.message, copy::PEOPLE_PAST_THE_LIMIT);
@@ -213,7 +225,7 @@ fn a_list_of_exactly_the_page_limit_is_listed_whole() {
 fn the_button_keeps_naming_the_ticked_person_while_the_people_reload_and_after_a_failed_read() {
     let (fake, harness) = site(&[]);
     pick(&harness, "Carol Diaz");
-    let named = || toolbar_view(&harness).assignee.name;
+    let named = || toolbar_view(&harness).filters.assignee.name;
     assert_eq!(named(), "Assignee: Carol Diaz");
 
     harness.send(Intent::Refresh);
@@ -224,7 +236,10 @@ fn the_button_keeps_naming_the_ticked_person_while_the_people_reload_and_after_a
     harness.send(Intent::ToggleAssigneeList);
     harness.settle();
 
-    assert_eq!(toolbar_view(&harness).assignee.list, PeopleView::Loading);
+    assert_eq!(
+        toolbar_view(&harness).filters.assignee.list,
+        PeopleView::Loading
+    );
     assert_eq!(named(), "Assignee: Carol Diaz");
     held.release();
     harness.settle();
@@ -238,7 +253,10 @@ fn the_button_keeps_naming_the_ticked_person_while_the_people_reload_and_after_a
     harness.send(Intent::ToggleAssigneeList);
     harness.settle();
 
-    assert_eq!(toolbar_view(&harness).assignee.list, PeopleView::Closed);
+    assert_eq!(
+        toolbar_view(&harness).filters.assignee.list,
+        PeopleView::Closed
+    );
     assert_eq!(refused(&harness).unwrap().source, LineSource::People);
     assert_eq!(named(), "Assignee: Carol Diaz");
 }
@@ -259,7 +277,10 @@ fn try_again_reads_the_people_and_nothing_else_and_drops_the_line_when_the_list_
     harness.send(Intent::TryFilterAgain);
     harness.settle();
 
-    assert_eq!(toolbar_view(&harness).assignee.list, PeopleView::Loading);
+    assert_eq!(
+        toolbar_view(&harness).filters.assignee.list,
+        PeopleView::Loading
+    );
     let line = refused(&harness).unwrap();
     assert_eq!(line.source, LineSource::People);
     assert!(!line.retry_enabled);
@@ -271,7 +292,7 @@ fn try_again_reads_the_people_and_nothing_else_and_drops_the_line_when_the_list_
     assert!(people_reads(&fake).len() > reads);
     assert_eq!(refused(&harness), None);
     assert!(matches!(
-        toolbar_view(&harness).assignee.list,
+        toolbar_view(&harness).filters.assignee.list,
         PeopleView::Listed { .. }
     ));
 }
@@ -366,7 +387,7 @@ fn two_people_and_unassigned_make_one_clause_and_the_cross_clears_at_once() {
     after_pause(&harness);
     answered(&harness);
 
-    let assignee = toolbar_view(&harness).assignee;
+    let assignee = toolbar_view(&harness).filters.assignee;
     assert!(assignee.ticked);
     assert_eq!(assignee.name, "Assignee: Unassigned, Ana Ruiz, Carol Diaz");
     let sent = open_jqls(&fake).pop().unwrap();
@@ -377,14 +398,14 @@ fn two_people_and_unassigned_make_one_clause_and_the_cross_clears_at_once() {
     harness.send(Intent::ClearPeople);
     harness.settle();
 
-    assert!(!toolbar_view(&harness).assignee.ticked);
+    assert!(!toolbar_view(&harness).filters.assignee.ticked);
     assert!(open_jqls(&fake).len() > before);
     answered(&harness);
     let sent = open_jqls(&fake).pop().unwrap();
     assert!(!sent.contains("assignee"), "{sent}");
     assert!(sent.contains("text ~ \"export*\""), "{sent}");
     assert!(sent.contains("issuetype in ("), "{sent}");
-    assert_eq!(toolbar_view(&harness).text.text, "export");
+    assert_eq!(toolbar_view(&harness).filters.text.text, "export");
 }
 
 #[test]
@@ -416,9 +437,9 @@ fn an_answer_with_no_issue_reads_no_match_and_clear_filters_sends_one_unfiltered
         );
         assert!(!jql.contains("issuetype in (10100)"), "{jql}");
     }
-    assert_eq!(toolbar_view(&harness).text.text, "");
-    assert!(!toolbar_view(&harness).assignee.ticked);
-    assert!(!toolbar_view(&harness).types.ticked);
+    assert_eq!(toolbar_view(&harness).filters.text.text, "");
+    assert!(!toolbar_view(&harness).filters.assignee.ticked);
+    assert!(!toolbar_view(&harness).filters.types.ticked);
     assert!(summaries_shown(&harness).len() > 1);
 }
 
@@ -464,8 +485,8 @@ fn refresh_keeps_the_text_and_the_person_and_sends_one_search_per_shown_list() {
     let sent = open_jqls(&fake).pop().unwrap();
     assert!(sent.contains("assignee in ("), "{sent}");
     assert!(sent.contains("text ~ \"export*\""), "{sent}");
-    assert_eq!(toolbar_view(&harness).text.text, "export");
-    assert!(toolbar_view(&harness).assignee.ticked);
+    assert_eq!(toolbar_view(&harness).filters.text.text, "export");
+    assert!(toolbar_view(&harness).filters.assignee.ticked);
 
     type_text(&harness, "export t");
     harness.send(Intent::Refresh);
@@ -486,8 +507,11 @@ fn a_project_switch_forgets_the_people_and_the_picker() {
     support::select_project(&harness, "CASE1");
     harness.settle();
 
-    assert_eq!(toolbar_view(&harness).assignee.list, PeopleView::Closed);
-    assert!(!toolbar_view(&harness).assignee.ticked);
+    assert_eq!(
+        toolbar_view(&harness).filters.assignee.list,
+        PeopleView::Closed
+    );
+    assert!(!toolbar_view(&harness).filters.assignee.ticked);
     let reads = people_reads(&fake).len();
     harness.send(Intent::ToggleAssigneeList);
     harness.settle();

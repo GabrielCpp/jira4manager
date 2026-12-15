@@ -155,7 +155,10 @@ fn picker(view: &CandidatesView, controls: &Controls, handle: &Rc<CoreHandle>, c
         .reveal
         .track(attach_picker::PICKER_ID.to_owned(), boxed);
     for id in [
+        attach_picker::SEARCH_ID.to_owned(),
         attach_picker::OPTIONS_ID.to_owned(),
+        attach_picker::REFUSED_RETRY_ID.to_owned(),
+        attach_picker::CLEAR_ID.to_owned(),
         list_end::more_id(ListId::AddExisting),
     ] {
         shown = controls.reveal.track(id, shown);

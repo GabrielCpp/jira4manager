@@ -11,7 +11,7 @@ pub fn is_tick(generation: u64) -> bool {
     generation & PAUSE_TICKS != 0
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Pause {
     running: Option<u64>,
 }

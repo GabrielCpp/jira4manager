@@ -6,8 +6,8 @@ use crate::local_jira::{
 use crate::time::civil_from_days;
 use crate::world::{
     BLANK_NAMED_ID, FAKE_EPOCH, FakeSection, FilterFault, LEADING, MANAGER_ID, MANAGER_NAME, Offer,
-    PickerRead, Profile, ProjectDef, RILEY_ID, SAM_ID, World, field_id, generated_project,
-    plain_document,
+    PickerRead, Profile, ProjectDef, RILEY_ID, SAM_ID, TextAnswer, World, field_id,
+    generated_project, plain_document,
 };
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
@@ -28,6 +28,8 @@ where <group> is open, done, open-epics, done-epics or children, \
 large-epics=<project>:<open>:<done>, \
 large-section=<project>:<section>:<count>, section-page-fail=<project>:<section>:<page>, \
 large-candidates=<project>:<epic summary>:<count>, candidates-page-fail=<project>:<page>, \
+section-matches=<project>:<section>:<word>:<count>, section-type=<project>:<section>:<type>:<count>, \
+section-filter-refused=<project>:<section>:<word>:<message>, section-filter-limited=<project>:<section>:<word>, \
 filter-read-fails=<board>, \
 large-epic=<project>:<summary>:<children>:<done in the first 1000>:<done in all>, \
 phantom-type=<project>:<type>, filter-failed=<project>:<type>, filter-limited=<project>:<type>, \
@@ -386,9 +388,94 @@ pub fn filter_unreadable(fake: &FakeJira, board: &str) -> Result<(), String> {
     })
 }
 
+fn section_filter_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let text = required(name, arg)?;
+    let parts_wanted = match name {
+        "section-filter-limited" => 3,
+        _ => 4,
+    };
+    let shape = match name {
+        "section-matches" => "<project>:<section>:<word>:<count>",
+        "section-type" => "<project>:<section>:<type>:<count>",
+        "section-filter-refused" => "<project>:<section>:<word>:<message>",
+        _ => "<project>:<section>:<word>",
+    };
+    let parts: Vec<&str> = text.splitn(parts_wanted, ':').collect();
+    if parts.len() != parts_wanted || parts.iter().any(|part| part.is_empty()) {
+        return Err(format!("scenario {name} needs {shape}"));
+    }
+    let key = project(fake, name, Some(parts[0]))?.to_owned();
+    let section = if parts[1] == "Candidates" {
+        None
+    } else {
+        Some(
+            fake.with_world(|world| world.section_named(&key, parts[1]))
+                .ok_or_else(|| {
+                    format!("scenario {name}: no section {} in project {key}", parts[1])
+                })?,
+        )
+    };
+    let word = || {
+        let mut found = crate::text::words(parts[2]);
+        match (found.next(), found.next()) {
+            (Some(word), None) => Ok(word),
+            _ => Err(format!("scenario {name} needs one word, not {}", parts[2])),
+        }
+    };
+    let fail = |error: String| format!("scenario {name}: {error}");
+    match name {
+        "section-matches" => {
+            word()?;
+            let count = number(name, Some(parts[3]))?;
+            fake.with_world(|world| world.word_the_last_issues(&key, section, parts[2], count))
+                .map_err(fail)
+        }
+        "section-type" => {
+            let count = number(name, Some(parts[3]))?;
+            fake.with_world(|world| world.type_the_last_issues(&key, section, parts[2], count))
+                .map_err(fail)
+        }
+        "section-filter-refused" => {
+            let word = word()?;
+            let answer = TextAnswer::Refused(parts[3].to_owned());
+            fake.with_world(|world| world.add_text_fault(&key, section, &word, answer));
+            Ok(())
+        }
+        _ => {
+            let word = word()?;
+            fake.with_world(|world| {
+                world.add_text_fault(&key, section, &word, TextAnswer::Limited);
+            });
+            Ok(())
+        }
+    }
+}
+
+fn is_section_setting(name: &str) -> bool {
+    matches!(
+        name,
+        "large-epics"
+            | "large-epic"
+            | "large-candidates"
+            | "large-section"
+            | "section-page-fail"
+            | "filter-read-fails"
+            | "section-matches"
+            | "section-type"
+            | "section-filter-refused"
+            | "section-filter-limited"
+    )
+}
+
 fn epics_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
     if name == "large-candidates" {
         return candidates_setting(fake, name, arg);
+    }
+    if matches!(
+        name,
+        "section-matches" | "section-type" | "section-filter-refused" | "section-filter-limited"
+    ) {
+        return section_filter_setting(fake, name, arg);
     }
     if !name.starts_with("large-epic") {
         return section_setting(fake, name, arg);
@@ -3206,8 +3293,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "lookup-delay" => lookup_delay(fake, name, arg)?,
         "large-project" => large_setting(fake, name, arg)?,
         "large-picks" => large_picks(fake, required(name, arg)?),
-        "large-epics" | "large-epic" | "large-candidates" | "large-section"
-        | "section-page-fail" | "filter-read-fails" => epics_setting(fake, name, arg)?,
+        listed if is_section_setting(listed) => epics_setting(fake, name, arg)?,
         "whole-project" => whole_project(fake, required(name, arg)?),
         group if is_group_setting(group) => group_setting(fake, name, arg)?,
         "phantom-type" | "filter-failed" | "filter-limited" | "empty-type" => {

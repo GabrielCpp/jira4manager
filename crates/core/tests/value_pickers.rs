@@ -46,6 +46,7 @@ fn the_bar_offers_epic_label_priority_status_in_that_order_and_each_pill_names_i
     let (_fake, harness) = site(&[]);
 
     let order: Vec<Pill> = toolbar_view(&harness)
+        .filters
         .pills
         .iter()
         .map(|view| view.pill)
@@ -678,7 +679,7 @@ fn a_change_of_match_filters_only_with_a_label_ticked_and_the_same_match_sends_n
 
 fn tick_ana(harness: &CoreHarness) {
     harness.send(Intent::ToggleAssigneeList);
-    let PeopleView::Listed { people, .. } = toolbar_view(harness).assignee.list else {
+    let PeopleView::Listed { people, .. } = toolbar_view(harness).filters.assignee.list else {
         panic!("the people did not list");
     };
     let id = people
@@ -913,6 +914,7 @@ fn standing(fake: &FakeJira, harness: &CoreHarness) -> Standing {
         dimmed: issues_view(harness).dimmed,
         refused: refused(harness),
         ticks: toolbar
+            .filters
             .pills
             .into_iter()
             .map(|view| (view.pill, view.value_text))

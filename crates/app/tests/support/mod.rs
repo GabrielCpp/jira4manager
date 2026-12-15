@@ -1090,6 +1090,14 @@ impl Ui<'_> {
             .read_entity(&state, |state, _| state.value().to_string())
     }
 
+    pub fn candidate_search_value(&mut self) -> String {
+        let state = self
+            .cx
+            .read_entity(&self.shell, |shell, _| shell.candidate_search().clone());
+        self.cx
+            .read_entity(&state, |state, _| state.value().to_string())
+    }
+
     pub fn people_search_value(&mut self) -> String {
         let state = self
             .cx

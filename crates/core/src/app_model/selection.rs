@@ -1,10 +1,7 @@
 use std::collections::HashSet;
 
-use jira_api::IssueRow;
-
 use super::AppModel;
 use super::backlog_move::moves_of;
-use super::board_filters::matching;
 use crate::copy;
 use crate::snapshot::{SectionKey, SelectionView};
 use crate::state::backlog::{BacklogLists, Destination, DrawnKey, is_done, shared_destinations};
@@ -15,25 +12,13 @@ pub(super) struct DrawnSelection {
 }
 
 impl AppModel {
-    pub(super) fn shown_by_filters(&self, row: &IssueRow) -> bool {
-        !matching(&self.board_filters.filters, std::iter::once(row)).is_empty()
-    }
-
     fn backlog_order(&self, project: &str, board: u64) -> Option<Vec<DrawnKey<'_>>> {
         let memory = self.board_memories.get(project)?;
         let result = memory.backlog(board)?;
         let moves = moves_of(&self.backlog_moves, project, board);
-        let visible: HashSet<&str> = matching(
-            &self.board_filters.filters,
-            result.loaded_rows().into_iter(),
-        )
-        .into_iter()
-        .map(|row| row.key.as_str())
-        .collect();
         Some(result.drawn_order(
             &result.overlay(&moves),
             memory.collapsed.get(&board),
-            |row| visible.contains(row.key.as_str()),
             |key| self.saving_in_backlog(key),
         ))
     }

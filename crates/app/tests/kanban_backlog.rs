@@ -10,7 +10,7 @@ use support::board::{
     frames_after, kanban_world, listed_rows, refresh, row_of, signed_in_to_backlog,
     signed_in_to_board, tab_label,
 };
-use support::board_filters::{CASE1_TYPES, bar_stops};
+use support::board_filters::bar_stops;
 use support::epics::{assert_role, focus_is};
 use support::{Ui, assert_named, none, some};
 
@@ -139,7 +139,7 @@ fn rows_and_a_chip_open_in_the_pane_and_tab_walks_them_in_rank_order(cx: &mut Te
     assert_role(&mut ui, &chip, Role::Button, &copy::open_epic_label(&epic));
 
     ui.tab_to("board-tab-backlog");
-    let mut walk = bar_stops(&CASE1_TYPES);
+    let mut walk = bar_stops();
     let controls = |row: &String| [format!("{row}-select"), format!("{row}-move")];
     walk.push(first.clone());
     walk.extend(controls(&first));

@@ -15,9 +15,9 @@ use j4m_core::commands::{self, CommandId};
 use j4m_core::snapshot::ListEnd;
 use j4m_core::snapshot::{
     BacklogContent, BacklogView, BoardIntent, BoardPickerView, CandidatesView, ContentControl,
-    ContentView, CreateView, EditorView, FilterBarView, IssuesView, Lead, ListView, MainView,
-    MessageKind, MoveMenuView, NewEpic, OpenedBy, Opens, PaletteContext, PaletteIntent, PaneBody,
-    PaneView, PeopleView, PickerView, Pill, PillList, PillView, ProjectsView, Screen, Tab,
+    ContentView, CreateView, EditorView, FilterBarView, Lead, ListView, MainView, MessageKind,
+    MoveMenuView, NewEpic, OpenedBy, Opens, PaletteContext, PaletteIntent, PaneBody, PaneView,
+    PeopleView, PickerView, Pill, PillList, PillView, ProjectsView, RefusedFilterView, Screen, Tab,
     TitleControl, ViewKind,
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, LineSource, Snapshot, copy};
@@ -164,7 +164,8 @@ impl Shell {
         subscriptions.push(Self::subscribe_title(&title, window, cx));
         let (properties, property_subscriptions) = PropertyControls::new(&handle, window, cx);
         subscriptions.extend(property_subscriptions);
-        let attach = AttachControls::new(&handle, cx);
+        let candidate_search = Self::candidate_input(&handle, &mut subscriptions, window, cx);
+        let attach = AttachControls::new(&handle, candidate_search, cx);
         let content_editor = cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 20));
         subscriptions.push(Self::subscribe_content(&content_editor, window, cx));
         let focus = cx.focus_handle();
@@ -279,6 +280,19 @@ impl Shell {
             |text| Intent::FindPerson { text },
         ));
         (pill_search, people_search)
+    }
+
+    fn candidate_input(
+        handle: &Rc<CoreHandle>,
+        subscriptions: &mut Vec<Subscription>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(copy::SEARCH_PLACEHOLDER));
+        subscriptions.push(Self::subscribe_text(&input, handle, window, cx, |text| {
+            Intent::SetCandidateText { text }
+        }));
+        input
     }
 
     fn subscribe_filter(
@@ -494,10 +508,7 @@ impl Shell {
         if self.pane_focus.covers_list() {
             return false;
         }
-        match main_of(&self.snapshot).and_then(|main| main.issues.as_ref()) {
-            Some(issues) => issues.toolbar.text.enabled,
-            None => self.filters().is_some_and(|filters| filters.enabled),
-        }
+        self.filters().is_some_and(|filters| filters.text.enabled)
     }
 
     fn palette_context(&self, window: &Window) -> PaletteContext {
@@ -642,17 +653,15 @@ impl Shell {
         &self.people_search
     }
 
+    #[must_use]
+    pub fn candidate_search(&self) -> &Entity<InputState> {
+        &self.attach.search
+    }
+
     fn text_box(&self) -> Option<(Bar, u64, String, bool)> {
-        if let Some((bar, filters)) = self.filter_bar() {
-            return Some((
-                bar,
-                filters.text_revision,
-                filters.text.clone(),
-                filters.enabled,
-            ));
-        }
-        let text = &main_of(&self.snapshot)?.issues.as_ref()?.toolbar.text;
-        Some((Bar::Issues, text.revision, text.text.clone(), text.enabled))
+        let (bar, filters) = self.filter_bar()?;
+        let text = &filters.text;
+        Some((bar, text.revision, text.text.clone(), text.enabled))
     }
 
     fn sync_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -985,9 +994,9 @@ impl Shell {
     }
 
     fn sync_people_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = main_of(&self.snapshot)
-            .and_then(|main| main.issues.as_ref())
-            .and_then(|issues| match &issues.toolbar.assignee.list {
+        let wanted = self
+            .filters()
+            .and_then(|filters| match &filters.assignee.list {
                 PeopleView::Listed { search, .. } => Some((search.revision, search.text.clone())),
                 _ => None,
             });
@@ -1265,11 +1274,9 @@ impl Shell {
     }
 
     fn tick_list_open(&self) -> bool {
-        main_of(&self.snapshot)
-            .and_then(|main| main.issues.as_ref())
-            .is_some_and(|issues| {
-                issues.toolbar.types.open || issues.toolbar.assignee.list != PeopleView::Closed
-            })
+        self.filters().is_some_and(|filters| {
+            filters.types.open || filters.assignee.list != PeopleView::Closed
+        })
     }
 
     fn follow_held(&mut self, focused: Option<String>, window: &Window) -> bool {
@@ -1472,10 +1479,22 @@ impl Shell {
         }
     }
 
+    fn tick_controls(&self) -> TickControls<'_> {
+        TickControls {
+            pending: &self.pending_focus,
+            press: &self.label_press,
+            scroll: &self.tick_scroll,
+        }
+    }
+
     fn bar_controls(&self, window: &Window) -> BarControls<'_> {
         BarControls {
-            input: &self.filter,
-            pills: self.pill_controls(Bar::Board),
+            inputs: Inputs {
+                text: &self.filter,
+                people: &self.people_search,
+                pills: self.pill_controls(Bar::Board),
+            },
+            pickers: self.tick_controls(),
             count: self.count_controls(window),
         }
     }
@@ -1509,9 +1528,7 @@ impl Shell {
         {
             self.pending_focus.set(Some(FocusTarget::Retry(pill)));
         }
-        if people_read_failed(main_of(before), main_of(&self.snapshot))
-            && held.is_none_or(in_assignee_group)
-        {
+        if people_read_failed(before, &self.snapshot) && held.is_none_or(in_assignee_group) {
             self.pending_focus.set(Some(FocusTarget::AssigneeButton));
         }
     }
@@ -1538,12 +1555,8 @@ impl Shell {
             self.group_focus.owe(target.clone(), window, cx);
         }
         if let Some(held) = held.as_deref() {
-            let issues = main_of(&self.snapshot).and_then(|main| main.issues.as_ref());
-            let shown = issues.is_some_and(|issues| issues.refused.is_some());
-            let source = main_of(&before)
-                .and_then(|main| main.issues.as_ref())
-                .and_then(|issues| issues.refused.as_ref())
-                .map(|line| line.source);
+            let shown = refused_of(main_of(&self.snapshot)).is_some();
+            let source = refused_of(main_of(&before)).map(|line| line.source);
             if let Some(target) = refused_filter::returns_to(held, shown, source) {
                 self.refused_focus.owe(target.to_owned(), window, cx);
             }
@@ -1893,11 +1906,7 @@ impl Shell {
                         row_fit: layout.row_fit(),
                         rows: &self.rows,
                         list_focus: &self.list_focus,
-                        pickers: TickControls {
-                            pending: &self.pending_focus,
-                            press: &self.label_press,
-                            scroll: &self.tick_scroll,
-                        },
+                        pickers: self.tick_controls(),
                         inputs: Inputs {
                             text: &self.filter,
                             people: &self.people_search,
@@ -2155,15 +2164,25 @@ fn filter_bar_of(snapshot: &Snapshot) -> Option<(Bar, &FilterBarView)> {
     let main = main_of(snapshot)?;
     let board = main.board.as_ref().and_then(|board| board.bar.as_ref());
     let backlog = main.backlog.as_ref().and_then(|shown| shown.bar.as_ref());
-    board.or(backlog).map(|held| (Bar::Board, &held.filters))
+    if let Some(held) = board.or(backlog) {
+        return Some((Bar::Board, &held.filters));
+    }
+    let issues = main.issues.as_ref()?;
+    Some((Bar::Issues, &issues.toolbar.filters))
+}
+
+fn refused_of(main: Option<&MainView>) -> Option<&RefusedFilterView> {
+    let main = main?;
+    let board = main.board.as_ref().and_then(|board| board.bar.as_ref());
+    let backlog = main.backlog.as_ref().and_then(|shown| shown.bar.as_ref());
+    if let Some(held) = board.or(backlog) {
+        return held.refused.as_ref();
+    }
+    main.issues.as_ref()?.refused.as_ref()
 }
 
 fn pills_of(snapshot: &Snapshot) -> Option<(Bar, &[PillView])> {
-    if let Some((bar, filters)) = filter_bar_of(snapshot) {
-        return Some((bar, &filters.pills[..]));
-    }
-    let issues = main_of(snapshot)?.issues.as_ref()?;
-    Some((Bar::Issues, &issues.toolbar.pills[..]))
+    filter_bar_of(snapshot).map(|(bar, filters)| (bar, &filters.pills[..]))
 }
 
 fn main_of(snapshot: &Snapshot) -> Option<&MainView> {
@@ -3020,18 +3039,11 @@ fn follow_search<R: PartialEq + Copy>(
     }
 }
 
-fn people_read_failed(before: Option<&MainView>, now: Option<&MainView>) -> bool {
-    fn issues(main: Option<&MainView>) -> Option<&IssuesView> {
-        main.and_then(|main| main.issues.as_ref())
-    }
-    issues(before).is_some_and(|issues| issues.toolbar.assignee.list == PeopleView::Loading)
-        && issues(now).is_some_and(|issues| {
-            issues.toolbar.assignee.list == PeopleView::Closed
-                && issues
-                    .refused
-                    .as_ref()
-                    .is_some_and(|line| line.source == LineSource::People)
-        })
+fn people_read_failed(before: &Snapshot, now: &Snapshot) -> bool {
+    let list = |snapshot| filter_bar_of(snapshot).map(|(_, filters)| &filters.assignee.list);
+    list(before) == Some(&PeopleView::Loading)
+        && list(now) == Some(&PeopleView::Closed)
+        && refused_of(main_of(now)).is_some_and(|line| line.source == LineSource::People)
 }
 
 fn in_assignee_group(held: &str) -> bool {

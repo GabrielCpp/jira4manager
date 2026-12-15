@@ -15,7 +15,7 @@ use support::board::{
     hold_section_reads, mix_world, refresh, row_of, rows_and, section_counts, section_heads,
     section_rows, signed_in_to_backlog, signed_in_to_board, tab_label,
 };
-use support::board_filters::{CASE_TYPES, bar_stops};
+use support::board_filters::bar_stops;
 use support::epics::{assert_role, focus_is};
 use support::{Ui, assert_named, none, some};
 
@@ -73,7 +73,7 @@ fn assert_tabs_stand_under_the_header(ui: &mut Ui<'_>, widths: [gpui::Pixels; 2]
 }
 
 fn below_the_bar(ui: &mut Ui<'_>, id: &str) -> gpui::Pixels {
-    ui.bounds(id).top() - ui.bounds("board-filters").bottom()
+    ui.bounds(id).top() - ui.bounds("issues-filters").bottom()
 }
 
 fn assert_backlog_loading(ui: &mut Ui<'_>) {
@@ -374,14 +374,14 @@ fn an_open_row_leaves_the_sprint_and_its_date_whole_under_both_tabs(cx: &mut Tes
     let tabs = ["board-tab-board", "board-tab-backlog"].map(|id| ui.bounds(id).size.width);
     ui.resize(1400., 800.);
     let row = row_of(&mix.keys[1]);
-    let bar = ui.bounds("board-filters").top();
+    let bar = ui.bounds("issues-filters").top();
     let before = below_the_bar(&mut ui, &row);
 
     ui.pointer_click_id(&row);
 
     assert_issue_pane(&mut ui, &mix.keys[1]);
     assert_eq!(ui.bounds("board-line-sprint").size.width, whole);
-    assert_eq!(ui.bounds("board-filters").top(), bar);
+    assert_eq!(ui.bounds("issues-filters").top(), bar);
     assert_eq!(below_the_bar(&mut ui, &row), before);
     assert_tabs_stand_under_the_header(&mut ui, tabs, "backlog");
 
@@ -389,14 +389,14 @@ fn an_open_row_leaves_the_sprint_and_its_date_whole_under_both_tabs(cx: &mut Tes
     ui.click("board-tab-board");
     await_loaded(&mut ui);
     let card = format!("card-{}", mix.keys[1]);
-    let bar = ui.bounds("board-filters").top();
+    let bar = ui.bounds("issues-filters").top();
     let before = below_the_bar(&mut ui, &card);
 
     ui.pointer_click_id(&card);
 
     assert_issue_pane(&mut ui, &mix.keys[1]);
     assert_eq!(ui.bounds("board-line-sprint").size.width, whole);
-    assert_eq!(ui.bounds("board-filters").top(), bar);
+    assert_eq!(ui.bounds("issues-filters").top(), bar);
     assert_eq!(below_the_bar(&mut ui, &card), before);
     assert_tabs_stand_under_the_header(&mut ui, tabs, "board");
 }
@@ -562,8 +562,10 @@ fn a_row_label_is_a_button_that_ticks_its_label_and_opens_nothing(cx: &mut TestA
     assert_role(&mut ui, &label, Role::Button, "Filter by label intake");
 
     ui.pointer_click_id(&label);
+    ui.advance(j4m_core::PAUSE);
+    ui.settle();
 
-    assert_eq!(ui.label("board-pill-label"), "Label: intake");
+    assert_eq!(ui.label("issues-label"), "Label: intake");
     assert_eq!(
         section_rows(&mut ui),
         [
@@ -752,7 +754,7 @@ fn tab_walks_headers_and_rows_in_order_with_each_chip_after_its_row(cx: &mut Tes
     let (fake, mix) = mix_world();
     let mut ui = signed_in_to_backlog(cx, &fake, "CASE");
     let first = row_of(&mix.keys[0]);
-    let mut walk = bar_stops(&CASE_TYPES);
+    let mut walk = bar_stops();
     walk.extend([SPRINT_14.to_owned(), first.clone()]);
     let parts = ["select", "epic", "label-0", "label-1", "move"];
     walk.extend(parts.map(|part| format!("{first}-{part}")));

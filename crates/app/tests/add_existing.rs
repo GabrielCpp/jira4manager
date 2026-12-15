@@ -12,7 +12,7 @@ use support::epics::{
     pane_progress, progress, row, row_mark,
 };
 use support::picker::{
-    ADD, END, LOADING, MORE, OPTIONS, PICKER, count, end, highlighted, listed, open_read,
+    ADD, END, LOADING, MORE, OPTIONS, PICKER, SEARCH, count, end, highlighted, listed, open_read,
     open_unanswered, option,
 };
 use support::{
@@ -123,9 +123,7 @@ fn open_on(ui: &mut Ui<'_>, fake: &FakeJira, control: Control) -> String {
         Control::Listbox => OPTIONS,
         Control::TryAgain => MORE,
     };
-    if matches!(control, Control::TryAgain) {
-        ui.tab_to(id);
-    }
+    ui.tab_to(id);
     focus_is(ui, id);
     id.to_owned()
 }
@@ -306,7 +304,7 @@ fn enter_and_space_on_try_again_read_the_candidates_again(cx: &mut TestAppContex
             ui.settle();
 
             some(ui.find(&option(&case.loose[0])));
-            focus_is(&mut ui, OPTIONS);
+            focus_is(&mut ui, SEARCH);
             ui.press("escape");
         }
         assert_eq!(ui.rig.requests_of(Call::EditIssue), []);
@@ -361,8 +359,8 @@ fn enter_and_space_open_a_titled_picker_with_the_listbox_focused(cx: &mut TestAp
         let listbox = ui.node(OPTIONS);
         assert_eq!(listbox.role, Role::ListBox);
         assert_eq!(listbox.label, copy::ADD_EXISTING_OPTIONS);
-        none(ui.find("epic-add-existing-search"));
-        focus_is(&mut ui, OPTIONS);
+        some(ui.find("epic-add-existing-search"));
+        focus_is(&mut ui, SEARCH);
         assert_eq!(highlighted(&mut ui), Some(offered(&records)[0].clone()));
 
         ui.press("escape");
@@ -413,7 +411,7 @@ fn a_picker_opened_again_before_a_draw_keeps_the_keyboard_in_its_listbox(cx: &mu
     ui.apply_before_a_draw([Intent::CloseAttachPicker, Intent::OpenAttachPicker]);
 
     some(ui.find(PICKER));
-    focus_is(&mut ui, OPTIONS);
+    focus_is(&mut ui, SEARCH);
 }
 
 #[gpui::test]
@@ -459,7 +457,7 @@ fn a_loose_task_joins_at_once_and_the_picker_stays_open_without_it(cx: &mut Test
     pick(&mut ui, &task);
 
     some(ui.find(PICKER));
-    focus_is(&mut ui, OPTIONS);
+    focus_is(&mut ui, SEARCH);
     none(ui.find(&option(&task)));
     let rest: Vec<String> = before.into_iter().filter(|key| *key != task).collect();
     assert_eq!(listed(&mut ui), rest[..7]);
@@ -505,7 +503,7 @@ fn the_highlight_goes_to_the_row_that_took_the_picked_place(cx: &mut TestAppCont
 
     assert_eq!(highlighted(&mut ui), Some(keys[2].clone()));
     assert_eq!(parent_of(&fake, &keys[1]), Some(records.first.clone()));
-    focus_is(&mut ui, OPTIONS);
+    focus_is(&mut ui, SEARCH);
     for _ in 0..keys.len() {
         ui.press("down");
     }

@@ -52,7 +52,6 @@ fn value_row(
 ) -> AnyElement {
     let id = value_id(bar, pill, &value.token);
     let text = format!("{} {}", tick_glyph(value.ticked), value.text);
-    let zero = value.count == Some(0);
     let click = send(
         handle,
         Intent::ToggleValue {
@@ -63,47 +62,24 @@ fn value_row(
     let mut option = select_option(&id, &option_name(value))
         .text(&text)
         .selected(value.ticked)
-        .muted(zero);
-    if bar == Bar::Issues {
-        option = option.on_assistive_click(click);
-        if value.category.is_some() || value.tag.is_some() {
-            let mut marks = h_flex().gap_1().items_center();
-            if let Some(category) = value.category {
-                marks = marks.child(category_dot(category, cx));
-            }
-            if let Some(tag) = &value.tag {
-                marks = marks.child(
-                    gpui::div()
-                        .text_xs()
-                        .text_color(quiet_text(highlighted, cx))
-                        .child(tag.clone()),
-                );
-            }
-            option = option.suffix(marks);
+        .on_assistive_click(click);
+    if value.category.is_some() || value.tag.is_some() {
+        let mut marks = h_flex().gap_1().items_center();
+        if let Some(category) = value.category {
+            marks = marks.child(category_dot(category, cx));
         }
-    } else {
-        option = option
-            .role(Role::CheckBox)
-            .toggled(value.ticked)
-            .on_click(click);
+        if let Some(tag) = &value.tag {
+            marks = marks.child(
+                gpui::div()
+                    .text_xs()
+                    .text_color(quiet_text(highlighted, cx))
+                    .child(tag.clone()),
+            );
+        }
+        option = option.suffix(marks);
     }
-    let count = value.count.map(|count| {
-        let shown = note(
-            &part_id(bar, pill, Part::Count(&value.token)),
-            Role::Label,
-            &count.to_string(),
-        )
-        .px_2()
-        .text_xs();
-        if zero {
-            shown.text_color(quiet_text(highlighted, cx))
-        } else {
-            shown
-        }
-    });
     highlight_frame(h_flex().items_center().justify_between(), highlighted, cx)
         .child(gpui::div().flex_1().child(option))
-        .children(count)
         .into_any_element()
 }
 

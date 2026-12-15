@@ -213,8 +213,12 @@ fn x_in_the_filter_enter_on_a_checkbox_and_gestures_on_fixed_rows_change_nothing
     ui.focus_node(FILTER);
     ui.press("x");
     assert_eq!(ui.filter_value(), "x");
-    ui.pointer_click_id("board-clear-filters");
+    ui.advance(j4m_core::PAUSE);
+    ui.settle();
     assert_eq!(ticked(&mut ui), Vec::<String>::new());
+    ui.press("ctrl-a backspace");
+    ui.advance(j4m_core::PAUSE);
+    ui.settle();
     ui.pointer_click_id(&row_of(&mix.keys[4]));
     assert_eq!(ui.pane_key().as_deref(), Some(mix.keys[4].as_str()));
     held.release();
@@ -504,8 +508,11 @@ fn escape_closes_the_innermost_open_thing_before_it_clears(cx: &mut TestAppConte
     ui.release_over(SPRINT_16);
     kept(&mut ui);
 
-    ui.click("board-pill-assignee");
+    ui.click("issues-assignee");
+    ui.settle();
+    ui.focus_node("issues-assignee-find");
     ui.press("escape");
+    assert!(!ui.has("issues-assignee-options"));
     kept(&mut ui);
 
     ui.focus_node(SPRINT_16);
@@ -555,7 +562,9 @@ fn m_with_a_selection_opens_its_menu_from_anywhere_but_a_field_pane_or_menu(
         focus_is(&mut ui, &control);
     }
 
-    ui.click("board-pill-assignee");
+    ui.click("issues-assignee");
+    ui.settle();
+    ui.focus_node("issues-assignee-find");
     ui.press("m");
     assert!(!menu_open(&mut ui));
     ui.press("escape");
@@ -570,7 +579,9 @@ fn m_with_a_selection_opens_its_menu_from_anywhere_but_a_field_pane_or_menu(
     ui.focus_node(FILTER);
     ui.press("m");
     assert!(!menu_open(&mut ui));
-    ui.pointer_click_id("board-clear-filters");
+    ui.press("ctrl-a backspace");
+    ui.advance(j4m_core::PAUSE);
+    ui.settle();
     tick_all(&mut ui, &[&mix.keys[0], &mix.keys[6]]);
     ui.pointer_click_id(&row_of(&mix.keys[2]));
     await_that(&mut ui, "the pane", |ui| ui.has("pane-close"));

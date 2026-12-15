@@ -196,7 +196,7 @@ fn leaving_and_returning_keeps_the_ticks_and_switching_project_clears_the_line_w
 #[test]
 fn the_picker_offers_each_standard_type_and_ids_come_from_jira() {
     let (_fake, harness) = cut_off_large();
-    let picker = toolbar_view(&harness).types;
+    let picker = toolbar_view(&harness).filters.types;
     let names: Vec<&str> = picker
         .options
         .iter()

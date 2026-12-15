@@ -19,6 +19,7 @@ pub fn site(extra: &[&str]) -> (FakeJira, CoreHarness) {
 
 pub fn pill_view(harness: &CoreHarness, pill: Pill) -> PillView {
     toolbar_view(harness)
+        .filters
         .pills
         .into_iter()
         .find(|view| view.pill == pill)

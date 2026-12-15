@@ -11,9 +11,9 @@ use crate::commands::{
 };
 use crate::copy;
 use crate::snapshot::{
-    BacklogContent, BoardContent, BoardIntent, BoardTab, EpicsContent, Intent, IssueOption,
-    ListFooter, ListRowView, MainView, NewEpic, PaletteContext, PaletteIntent, PaletteMode,
-    PaletteView, ProjectsView, RowGroup, RowMark, Trailing, ViewKind,
+    BacklogContent, BoardContent, BoardIntent, BoardTab, EpicsContent, FilterBarView, Intent,
+    IssueOption, ListFooter, ListRowView, MainView, NewEpic, PaletteContext, PaletteIntent,
+    PaletteMode, PaletteView, ProjectsView, RowGroup, RowMark, Trailing, ViewKind,
 };
 use crate::state::detail_pane::{Pane, ReadState};
 use crate::state::filter::is_standard;
@@ -110,13 +110,18 @@ fn target_of(main: &MainView, card: Option<String>, row: Option<String>) -> Opti
         })
 }
 
+fn bar_active(filters: &FilterBarView) -> bool {
+    filters.types.ticked
+        || filters.assignee.ticked
+        || filters.pills.iter().any(|pill| pill.applied)
+        || !filters.text.text.trim().is_empty()
+}
+
 fn filter_on(main: &MainView) -> bool {
-    let issues = main.issues.as_ref().is_some_and(|issues| {
-        issues.toolbar.types.ticked
-            || issues.toolbar.assignee.ticked
-            || issues.toolbar.pills.iter().any(|pill| pill.applied)
-            || !issues.toolbar.text.text.trim().is_empty()
-    });
+    let issues = main
+        .issues
+        .as_ref()
+        .is_some_and(|issues| bar_active(&issues.toolbar.filters));
     let board = main
         .board
         .as_ref()
@@ -127,11 +132,7 @@ fn filter_on(main: &MainView) -> bool {
         .as_ref()
         .and_then(|backlog| backlog.bar.as_ref())
         .map(|bar| &bar.filters);
-    issues
-        || [board, backlog]
-            .into_iter()
-            .flatten()
-            .any(|filters| filters.clear.is_some())
+    issues || [board, backlog].into_iter().flatten().any(bar_active)
 }
 
 impl AppModel {

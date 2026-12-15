@@ -2,9 +2,14 @@ use std::cmp::Ordering;
 
 use jira_api::{IssueQuery, IssueRow, ParentRef};
 
+use crate::state::filter_run::FilterRun;
+use crate::state::filtered::Filtered;
+use crate::state::issue_filter::IssueFilter;
 use crate::state::kept_list::KeptList;
 use crate::state::navigation::project_of;
 use crate::state::paged_list::{PagedList, Phase, Reach};
+use crate::state::pause::Pause;
+use crate::state::search_text::SearchText;
 use crate::state::value_filters::key_order;
 
 pub const PRESS_ROWS: usize = 1000;
@@ -23,9 +28,13 @@ pub struct AttachPicker {
     pub opened: u64,
     pub serial: u64,
     pub types: CandidateTypes,
-    pub list: Option<KeptList<IssueQuery>>,
+    pub list: Option<KeptList<Filtered<IssueQuery>>>,
     pub landed: u64,
     pub highlight: Option<String>,
+    pub text: String,
+    pub revision: u64,
+    pub run: FilterRun,
+    pub pause: Pause,
 }
 
 impl AttachPicker {
@@ -40,7 +49,25 @@ impl AttachPicker {
             list: None,
             landed: 0,
             highlight: None,
+            text: String::new(),
+            revision: 0,
+            run: FilterRun::default(),
+            pause: Pause::default(),
         }
+    }
+
+    #[must_use]
+    pub fn sent(&self) -> IssueFilter {
+        IssueFilter {
+            text: SearchText::read(&self.text),
+            ..IssueFilter::default()
+        }
+    }
+
+    #[must_use]
+    pub fn asked(&self) -> Option<Filtered<IssueQuery>> {
+        let query = self.query()?;
+        Some(Filtered::new(query, self.run.asked().clone()))
     }
 
     #[must_use]
@@ -81,12 +108,27 @@ impl AttachPicker {
         found
     }
 
+    pub fn land_restart(&mut self) -> bool {
+        let Some(list) = &mut self.list else {
+            return false;
+        };
+        if !list.restart.as_ref().is_some_and(first_page_in) || !list.land() {
+            return false;
+        }
+        self.landed += 1;
+        self.highlight = None;
+        true
+    }
+
     pub fn return_row(&mut self, row: &IssueRow) {
         let Some(list) = &mut self.list else {
             return;
         };
         for page in list.lists_mut() {
-            if !page.first_landed || page.rows.rows().iter().any(|held| held.key == row.key) {
+            if !page.first_landed
+                || !page.query.filter.admits(row, true)
+                || page.rows.rows().iter().any(|held| held.key == row.key)
+            {
                 continue;
             }
             let before_last = page
@@ -148,7 +190,7 @@ pub fn sift(
 }
 
 #[must_use]
-pub fn first_page_in(list: &PagedList<IssueQuery>) -> bool {
+pub fn first_page_in(list: &PagedList<Filtered<IssueQuery>>) -> bool {
     !list.rows.is_empty() || matches!(list.phase, Phase::Whole | Phase::CutOff { .. })
 }
 
@@ -188,7 +230,11 @@ mod tests {
     fn picker_with(rows: Vec<IssueRow>, next: Option<&str>) -> AttachPicker {
         let mut picker = AttachPicker::open("CASE-1", "CASE", 1);
         let query = IssueQuery::new("CASE", &["1".to_owned()], jira_api::PortScope::Candidates);
-        let (mut list, _) = KeptList::started_with(query, 2, press_reach());
+        let (mut list, _) = KeptList::started_with(
+            Filtered::new(query, IssueFilter::default()),
+            2,
+            press_reach(),
+        );
         list.shown
             .on_page(None, Ok((rows, next.map(str::to_owned))));
         picker.list = Some(list);
@@ -271,6 +317,36 @@ mod tests {
         let mut whole = picker_with(vec![row_under("CASE-2", None)], None);
         whole.return_row(&late);
         assert_eq!(keys(&whole.candidates(none)), ["CASE-2", "CASE-9"]);
+    }
+
+    fn filtered_picker(text: &str, answered: &str, rows: Vec<IssueRow>) -> AttachPicker {
+        let mut picker = picker_with(rows, None);
+        let query = IssueQuery::new("CASE", &["1".to_owned()], jira_api::PortScope::Candidates);
+        let filter = IssueFilter {
+            text: SearchText::read(answered),
+            ..IssueFilter::default()
+        };
+        if let Some(list) = &mut picker.list {
+            list.shown.query = Filtered::new(query, filter);
+        }
+        picker.text = text.to_owned();
+        picker
+    }
+
+    #[test]
+    fn a_returned_row_is_judged_by_the_filter_of_each_page_not_by_the_typed_text() {
+        let stands = row_under("CASE-5", None);
+        let mut unfiltered = filtered_picker("audit", "", vec![row_under("CASE-2", None)]);
+        unfiltered.return_row(&stands);
+        assert_eq!(keys(&unfiltered.candidates(none)), ["CASE-2", "CASE-5"]);
+
+        let mut matching = filtered_picker("", "Summary", vec![row_under("CASE-2", None)]);
+        matching.return_row(&stands);
+        assert_eq!(keys(&matching.candidates(none)), ["CASE-2", "CASE-5"]);
+
+        let mut narrow = filtered_picker("", "CASE-2", vec![row_under("CASE-2", None)]);
+        narrow.return_row(&stands);
+        assert_eq!(keys(&narrow.candidates(none)), ["CASE-2"]);
     }
 
     #[test]

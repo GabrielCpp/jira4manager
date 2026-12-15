@@ -80,9 +80,7 @@ pub const EPICS: &str = "Epics";
 pub const BOARD: &str = "Board";
 pub const BOARD_FAILED: &str = "The board could not be loaded";
 pub const BOARD_EMPTY: &str = "No issue is in a board column yet";
-pub const BOARD_NO_MATCH: &str = "No card on this board matches the filters.";
 pub const SECTION_NO_MATCH: &str = "No issue here matches the filters.";
-pub const KANBAN_NO_MATCH: &str = "No backlog issue matches the filters.";
 pub const SCRUM_BACKLOG_SCOPE: &str =
     "(sprint in openSprints() OR (sprint is EMPTY AND statusCategory != Done))";
 pub const NO_SPRINT: &str = "No sprint is active on this board.";
@@ -404,7 +402,7 @@ fn is_open(extent: Extent) -> Option<bool> {
 }
 
 #[must_use]
-pub fn issue_tally(matched: Option<usize>, loaded: usize, extent: Extent) -> String {
+pub fn issue_tally(loaded: usize, extent: Extent) -> String {
     let Some(open) = is_open(extent) else {
         return NO_COUNT.to_owned();
     };
@@ -413,10 +411,7 @@ pub fn issue_tally(matched: Option<usize>, loaded: usize, extent: Extent) -> Str
     }
     let total = counted(loaded, open);
     let noun = if total == "1" { "issue" } else { "issues" };
-    match matched {
-        Some(matched) => format!("{} of {total} {noun}", grouped(matched)),
-        None => format!("{total} {noun}"),
-    }
+    format!("{total} {noun}")
 }
 
 #[must_use]
@@ -425,16 +420,11 @@ pub fn column_cards(name: &str) -> String {
 }
 
 #[must_use]
-pub fn column_tally(matched: Option<usize>, loaded: usize, extent: Extent) -> String {
+pub fn column_tally(loaded: usize, extent: Extent) -> String {
     let Some(open) = is_open(extent) else {
         return NO_COUNT.to_owned();
     };
-    match matched {
-        Some(matched) if loaded > 0 => {
-            format!("{} of {}", grouped(matched), counted(loaded, open))
-        }
-        _ => counted(loaded, open),
-    }
+    counted(loaded, open)
 }
 
 #[must_use]
@@ -1144,11 +1134,6 @@ pub fn palette_context(key: &str) -> String {
     format!("Issue commands apply to {key}")
 }
 
-#[must_use]
-pub fn value_label(text: &str, count: usize) -> String {
-    format!("{text}, {}", issue_count(count))
-}
-
 fn pill_nouns(pill: Pill) -> &'static str {
     match pill {
         Pill::Epic => "epics",
@@ -1811,42 +1796,21 @@ mod tests {
             (1_150, Extent::Open, "1,150+ issues"),
             (0, Extent::Unread, "—"),
         ] {
-            assert_eq!(super::issue_tally(None, rows, extent), count);
-        }
-    }
-
-    #[test]
-    fn a_filtered_tally_reads_n_of_m_with_the_noun_of_m_and_nothing_of_nothing() {
-        for (matched, loaded, extent, count) in [
-            (1, 1, Extent::Whole, "1 of 1 issue"),
-            (0, 1, Extent::Whole, "0 of 1 issue"),
-            (3, 8, Extent::Whole, "3 of 8 issues"),
-            (100, 1_000, Extent::Whole, "100 of 1,000 issues"),
-            (100, 1_000, Extent::Open, "100 of 1,000+ issues"),
-            (1_005, 1_150, Extent::Open, "1,005 of 1,150+ issues"),
-            (0, 0, Extent::Whole, "0 issues"),
-            (0, 0, Extent::Open, "0+ issues"),
-            (3, 0, Extent::Unread, "—"),
-        ] {
-            assert_eq!(super::issue_tally(Some(matched), loaded, extent), count);
+            assert_eq!(super::issue_tally(rows, extent), count);
         }
     }
 
     #[test]
     fn a_column_tally_has_no_noun_and_the_plus_of_an_open_list_sits_on_m() {
-        for (matched, loaded, extent, count) in [
-            (None, 0, Extent::Whole, "0"),
-            (Some(0), 0, Extent::Whole, "0"),
-            (None, 1_000, Extent::Whole, "1,000"),
-            (Some(100), 1_000, Extent::Whole, "100 of 1,000"),
-            (Some(0), 3, Extent::Whole, "0 of 3"),
-            (Some(1), 1, Extent::Whole, "1 of 1"),
-            (None, 1_000, Extent::Open, "1,000+"),
-            (Some(3), 612, Extent::Open, "3 of 612+"),
-            (None, 0, Extent::Open, "0+"),
-            (Some(3), 5, Extent::Unread, "—"),
+        for (loaded, extent, count) in [
+            (0, Extent::Whole, "0"),
+            (1_000, Extent::Whole, "1,000"),
+            (1_000, Extent::Open, "1,000+"),
+            (612, Extent::Open, "612+"),
+            (0, Extent::Open, "0+"),
+            (5, Extent::Unread, "—"),
         ] {
-            assert_eq!(super::column_tally(matched, loaded, extent), count);
+            assert_eq!(super::column_tally(loaded, extent), count);
         }
     }
 

@@ -9,7 +9,8 @@ use jira_api::local_jira::{Call, FakeJira, FakeSection, Held};
 use jira_api::scenario;
 use support::board::{
     FILTER, SPRINT_14, SPRINT_15, SPRINT_16, UNPLANNED, assert_issue_pane, await_that, card,
-    lands_on, replay, row_of, section_counts, signed_in_to_backlog, signed_in_to_board, ticked,
+    lands_on, replay, row_of, section_counts, signed_in_to_backlog, signed_in_to_board, site,
+    ticked,
 };
 use support::epics::{assert_role, focus_is};
 use support::{Ui, none, some};
@@ -18,14 +19,6 @@ mod support;
 
 const PRESS_SECOND_PAGE: u32 = 12;
 const CASE1_BOARD: u32 = 2;
-
-fn site(settings: &[&str]) -> FakeJira {
-    let fake = FakeJira::mockup_world();
-    for setting in settings {
-        scenario::apply(&fake, setting).unwrap();
-    }
-    fake
-}
 
 fn columns(ui: &Ui<'_>) -> Vec<Vec<String>> {
     let snapshot = ui.rig.handle.latest();
@@ -644,20 +637,18 @@ fn press_end_of_a_filtered_board(ui: &mut Ui<'_>, text: &str) {
     not(debug_assertions),
     ignore = "gpui records element bounds in debug builds only"
 )]
-fn a_card_the_filter_hides_never_takes_focus_and_the_first_added_card_in_sight_does(
-    cx: &mut TestAppContext,
-) {
+fn a_load_more_under_a_filter_focuses_the_first_card_it_adds(cx: &mut TestAppContext) {
     let (fake, mut ui) = open_board(cx, &["large-section=CASE1:Board:1300"]);
     let wanted = fake.with_world(|world| {
         world
             .issues
             .iter()
-            .find(|issue| issue.summary == "Board issue 1200")
+            .find(|issue| issue.summary == "Board issue 1001")
             .map(|issue| issue.key.clone())
             .unwrap()
     });
 
-    press_end_of_a_filtered_board(&mut ui, "issue 12");
+    press_end_of_a_filtered_board(&mut ui, "issue");
 
     assert_eq!(board_added(&ui), Some(wanted.clone()));
     let column = columns(&ui)
@@ -665,24 +656,6 @@ fn a_card_the_filter_hides_never_takes_focus_and_the_first_added_card_in_sight_d
         .position(|keys| keys.contains(&wanted))
         .unwrap();
     lands_on(&mut ui, &card(&wanted), &format!("board-column-{column}"));
-}
-
-#[gpui::test]
-#[cfg_attr(
-    not(debug_assertions),
-    ignore = "gpui records element bounds in debug builds only"
-)]
-fn when_the_filter_hides_every_added_card_focus_lands_on_the_last_card_in_sight(
-    cx: &mut TestAppContext,
-) {
-    let (_, mut ui) = open_board(cx, &["large-section=CASE1:Board:1300"]);
-
-    press_end_of_a_filtered_board(&mut ui, "issue 9");
-
-    let shown = columns(&ui);
-    let column = shown.iter().rposition(|keys| !keys.is_empty()).unwrap();
-    let last = shown[column].last().unwrap();
-    lands_on(&mut ui, &card(last), &format!("board-column-{column}"));
 }
 
 #[gpui::test]

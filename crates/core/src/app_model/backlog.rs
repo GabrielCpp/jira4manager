@@ -2,7 +2,7 @@ use jira_api::IssueRow;
 
 use super::backlog_move::moves_of;
 use super::board::stays_on_backlog;
-use super::board_filters::{LoadedTab, matching};
+use super::board_filters::LoadedTab;
 use super::list_end::{added_among, board_end};
 use super::{AppModel, Cmd, Msg};
 use crate::copy::{self, ListPlace};
@@ -148,7 +148,7 @@ impl AppModel {
         };
         let mut cmds = vec![cmd];
         if let Some(board) = shown {
-            cmds.extend(self.restart_tab_lists(&project, board, Some(BoardTab::Backlog)));
+            cmds.extend(self.read_open_tab(&project, board, BoardTab::Backlog));
         }
         cmds
     }
@@ -522,30 +522,26 @@ impl AppModel {
     }
 
     fn kanban_view(&self, project: &str, held: &KanbanList) -> BacklogContent {
-        let filters = &self.board_filters.filters;
+        let filtered = !held.kept.shown.query.filter().is_empty();
         let loaded: Vec<&IssueRow> = held.rows().collect();
-        let drawn = matching(filters, loaded.iter().copied());
         let extent = held.kept.extent(loaded.len());
-        let line = (!drawn.is_empty()).then(|| {
+        let line = (!loaded.is_empty()).then(|| {
             let names = kanban_line_names(&held.status_ids, self.status_book(project), &loaded);
-            copy::kanban_backlog_line(drawn.len(), &names, extent)
+            copy::kanban_backlog_line(loaded.len(), &names, extent)
         });
         let whole = extent == Extent::Whole;
-        let empty = (loaded.is_empty() && whole).then(|| copy::KANBAN_BACKLOG_EMPTY.to_owned());
-        let no_match = (filters.active() && !loaded.is_empty() && drawn.is_empty())
-            .then(|| copy::KANBAN_NO_MATCH.to_owned());
+        let bare = loaded.is_empty() && whole;
+        let empty = (bare && !filtered).then(|| copy::KANBAN_BACKLOG_EMPTY.to_owned());
+        let no_match = (bare && filtered).then(|| copy::NO_MATCH.to_owned());
         let joined = loaded
             .iter()
             .filter(|row| held.kept.shown.joined(&row.key))
             .count();
-        let drawn_keys: Vec<&str> = drawn.iter().map(|row| row.key.as_str()).collect();
+        let drawn_keys: Vec<&str> = loaded.iter().map(|row| row.key.as_str()).collect();
         let added = added_among(ListId::KanbanBacklog, &held.kept, &drawn_keys);
         BacklogContent::Kanban(KanbanBacklogView {
             line,
-            rows: drawn
-                .into_iter()
-                .map(|row| self.kanban_row_view(row))
-                .collect(),
+            rows: loaded.iter().map(|row| self.kanban_row_view(row)).collect(),
             empty,
             no_match,
             end: board_end(
@@ -553,6 +549,7 @@ impl AppModel {
                 ListPlace::Backlog,
                 (loaded.len(), joined),
                 &held.kept,
+                self.board_dimmed(),
             ),
             added,
         })
@@ -623,13 +620,12 @@ impl AppModel {
             goal,
             subtitle,
         } = self.head_texts(section);
-        let filters = &self.board_filters.filters;
+        let filtered = !section.kept.shown.query.filter().is_empty();
         let listed = section.rows_with(moving);
-        let drawn = matching(filters, listed.iter().copied());
         let extent = section.extent(moving);
-        let counts = category_tallies(&drawn, extent);
+        let counts = category_tallies(&listed, extent);
         let loaded = section.loaded_with(moving);
-        let count_text = copy::issue_tally(filters.active().then_some(drawn.len()), loaded, extent);
+        let count_text = copy::issue_tally(loaded, extent);
         let spoken: Vec<String> = counts
             .iter()
             .map(|held| format!("{} {}", copy::category_label(held.category), held.count))
@@ -648,22 +644,22 @@ impl AppModel {
         .collect::<Vec<_>>()
         .join(", ");
         let held = !listed.is_empty();
-        let no_match = (expanded && filters.active() && held && drawn.is_empty())
-            .then(|| copy::SECTION_NO_MATCH.to_owned());
+        let bare = expanded && !held && extent == Extent::Whole;
+        let no_match = (bare && filtered).then(|| copy::SECTION_NO_MATCH.to_owned());
         let folded = if expanded {
             Vec::new()
         } else {
             listed.iter().map(|row| self.folded_row(row)).collect()
         };
         let rows = if expanded {
-            drawn
-                .into_iter()
+            listed
+                .iter()
                 .map(|row| self.backlog_row_view(row, section.key, offer))
                 .collect()
         } else {
             Vec::new()
         };
-        let empty = (expanded && !held && extent == Extent::Whole).then(|| match section.key {
+        let empty = (bare && !filtered).then(|| match section.key {
             SectionKey::Sprint(_) => copy::SPRINT_SECTION_EMPTY.to_owned(),
             SectionKey::Backlog => copy::BACKLOG_EMPTY.to_owned(),
         });
@@ -677,7 +673,13 @@ impl AppModel {
             .filter(|row| section.kept.shown.joined(&row.key))
             .count();
         let end = if expanded {
-            board_end(list, place, (loaded, joined), &section.kept)
+            board_end(
+                list,
+                place,
+                (loaded, joined),
+                &section.kept,
+                self.board_dimmed(),
+            )
         } else {
             None
         };

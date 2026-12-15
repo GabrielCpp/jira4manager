@@ -16,6 +16,7 @@ use crate::strings;
 use crate::views::board_bar::{self, BarControls};
 use crate::views::body_walk::Spot;
 use crate::views::detail_pane::browser_button;
+use crate::views::dimmed;
 use crate::views::drawn_page::DrawnPage;
 use crate::views::edge_scroll::{EdgeScroll, Target};
 use crate::views::filter::no_match_line;
@@ -311,7 +312,7 @@ fn content(
             .child(columns_row(
                 columns,
                 (empty.is_some() || no_match.is_some(), *movable),
-                controls,
+                (controls, board.bar.as_ref().is_some_and(|bar| bar.dimmed)),
                 handle,
                 cx,
             ))
@@ -321,8 +322,15 @@ fn content(
                     .map(|line| quiet_line("board-empty", line, cx)),
             )
             .children(no_match.as_deref().map(|line| {
-                let pending = controls.bar.pills.pending;
-                no_match_line("board-no-match", line, handle, pending, cx)
+                let pending = controls.bar.inputs.pills.pending;
+                no_match_line(
+                    "board-empty",
+                    "board-clear-filters",
+                    line,
+                    handle,
+                    pending,
+                    cx,
+                )
             }))
             .children(end.as_ref().map(|end| {
                 h_flex()
@@ -367,7 +375,7 @@ fn skeleton(cx: &App) -> impl IntoElement {
 fn columns_row(
     columns: &[ColumnView],
     (short, movable): (bool, bool),
-    controls: &Controls,
+    (controls, dimmed): (&Controls, bool),
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
@@ -384,7 +392,7 @@ fn columns_row(
             let drawing = Drawing {
                 items: scroll.columns.get(at),
                 body: controls.focus,
-                press: controls.bar.pills.label_press,
+                press: controls.bar.inputs.pills.label_press,
                 selection: movable.then_some(&scroll.selection),
                 handle,
             };
@@ -398,6 +406,7 @@ fn columns_row(
             edge.follow(target, event.event.position, window, cx);
         });
     }
+    let row = dimmed::dimmed(row, dimmed, COLUMNS_ID);
     let shown = scroll_bar::Shown::of(&scroll.across);
     scroll.bar.set(shown);
     let bar = if shown.overflows() {

@@ -71,6 +71,7 @@ pub(super) fn held_cards(
     let column = |name: &str| BoardColumn::new(name, &[name]);
     let query = BoardQuery::Cards {
         query: BoardIssueQuery {
+            clauses: Vec::new(),
             list: CardList::Board {
                 board_id: line.id,
                 sub_query: None,
@@ -78,6 +79,7 @@ pub(super) fn held_cards(
             status_ids: vec!["To Do".to_owned(), "Done".to_owned()],
         },
         kind: line.kind,
+        filter: crate::state::issue_filter::IssueFilter::default(),
     };
     BoardResult::Cards(Box::new(BoardCards {
         head: BoardHead {
@@ -282,7 +284,10 @@ pub(super) fn answer_of(
             let query = cards.kept.shown.query.clone();
             let rows = cards.kept.shown.rows.rows().to_vec();
             let page = (rows, more_of(&cards.kept));
-            (Ok(BoardAnswer::Cards(cards.head, Some(query))), page)
+            (
+                Ok(BoardAnswer::Cards(cards.head, Some(Box::new(query)))),
+                page,
+            )
         }
         Err(error) => (Err(error), (Vec::new(), None)),
     };
@@ -708,7 +713,7 @@ fn a_refresh_replaces_the_kept_result_whole_when_its_kind_changes() {
     let shown = |model: &AppModel| {
         let mut page = board(model);
         if let Some(bar) = &mut page.bar {
-            bar.filters.text_revision = 0;
+            bar.filters.text.revision = 0;
             bar.count_quiet = false;
         }
         page.content = counts_loud(page.content);
