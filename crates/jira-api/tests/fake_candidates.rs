@@ -3,10 +3,9 @@
 
 mod support;
 
-use support::{chain, failed, first_page_twice, site};
+use support::{chain, failed, first_page_twice, refused_by_name, site};
 
 use jira_api::local_jira::FakeJira;
-use jira_api::scenario;
 use jira_api::{IssueQuery, IssueRow, JiraApi, PortScope, ROW_FIELDS};
 
 const EPIC: &str = "Claimant portal refresh";
@@ -246,19 +245,18 @@ async fn a_fault_meets_the_candidates_search_alone() {
 #[test]
 fn each_setting_is_refused_by_name() {
     let fake = FakeJira::mockup_world();
-    for spec in [
-        "large-candidates=NOPE:Epic:3",
-        "large-candidates=CASE:Epic",
-        "large-candidates=CASE::3",
-        "large-candidates=CASE:Epic:many",
-        "large-candidates",
-        "candidates-page-fail=CASE:0",
-        "candidates-page-fail=CASE:x",
-        "candidates-page-fail=NOPE:1",
-        "candidates-page-fail=CASE",
-    ] {
-        let error = scenario::apply(&fake, spec).unwrap_err();
-        let name = spec.split('=').next().unwrap();
-        assert!(error.contains(name), "{spec}: {error}");
-    }
+    refused_by_name(
+        &fake,
+        &[
+            "large-candidates=NOPE:Epic:3",
+            "large-candidates=CASE:Epic",
+            "large-candidates=CASE::3",
+            "large-candidates=CASE:Epic:many",
+            "large-candidates",
+            "candidates-page-fail=CASE:0",
+            "candidates-page-fail=CASE:x",
+            "candidates-page-fail=NOPE:1",
+            "candidates-page-fail=CASE",
+        ],
+    );
 }

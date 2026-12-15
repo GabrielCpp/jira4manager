@@ -2,26 +2,34 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Canvas, DispatchPhase, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ListOffset, ListState, Modifiers, MouseButton,
-    MouseUpEvent, ParentElement as _, Pixels, Point, Role, Stateful,
+    AnyElement, App, Bounds, Canvas, DispatchPhase, Entity, FocusHandle, Focusable as _,
+    FontWeight, InteractiveElement as _, IntoElement, ListOffset, ListState, Modifiers,
+    MouseButton, MouseUpEvent, ParentElement as _, Pixels, Point, Role, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px,
 };
+use gpui_component::input::InputState;
 use gpui_component::{ActiveTheme as _, h_flex};
 use j4m_core::snapshot::{CandidateRow, CandidatesView, ListId, PaneView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::a11y;
 use crate::views::due_focus::DueFocus;
-use crate::views::{list_end, send, windowed};
+use crate::views::value_pills::Pending;
+use crate::views::{dimmed, filter, list_end, refused_filter, send, windowed};
 use crate::widget::{
-    highlight_frame, note, popover_panel, quiet_text, region_of, select, select_option, tally,
+    button, highlight_frame, note, popover_panel, quiet_line, quiet_text, region_of, select,
+    select_option, tally,
 };
 
 pub const ATTACH_PREFIX: &str = "epic-add-existing";
 pub const ADD_ID: &str = "epic-add-existing";
 pub const PICKER_ID: &str = "epic-add-existing-picker";
 pub const OPTIONS_ID: &str = "epic-add-existing-options";
+pub const SEARCH_ID: &str = "epic-add-existing-search";
+pub const REFUSED_ID: &str = "epic-add-existing-refused";
+pub const REFUSED_RETRY_ID: &str = "epic-add-existing-refused-retry";
+pub const EMPTY_ID: &str = "epic-add-existing-empty";
+pub const CLEAR_ID: &str = "epic-add-existing-clear";
 const ROW_PX: u8 = 36;
 const LISTBOX_MAX_PX: u8 = 234;
 const LISTBOX_ROWS: usize = 7;
@@ -50,28 +58,39 @@ pub struct AttachControls {
     pub focus: FocusHandle,
     pub button_focus: DueFocus,
     pub refresh_bounds: RefreshBounds,
+    pub search: Entity<InputState>,
     handle: Rc<CoreHandle>,
     entered: bool,
     pressed_out: Rc<Cell<bool>>,
     opened: Option<(String, u64)>,
     landed: u64,
     revealed: RefCell<Option<String>>,
+    typed: Option<u64>,
+    refused_shown: bool,
 }
 
 impl AttachControls {
-    pub fn new(handle: &Rc<CoreHandle>, cx: &App) -> Self {
+    pub fn new(handle: &Rc<CoreHandle>, search: Entity<InputState>, cx: &App) -> Self {
         Self {
             rows: windowed::list_with(px(0.)),
             focus: cx.focus_handle(),
             button_focus: DueFocus::default(),
             refresh_bounds: Rc::default(),
+            search,
             handle: Rc::clone(handle),
             entered: false,
             pressed_out: Rc::default(),
             opened: None,
             landed: 0,
             revealed: RefCell::new(None),
+            typed: None,
+            refused_shown: false,
         }
+    }
+
+    fn focus_search(&self, window: &mut Window, cx: &mut App) {
+        let focus = self.search.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
     }
 
     #[must_use]
@@ -110,16 +129,37 @@ impl AttachControls {
             self.pressed_out.set(false);
             self.landed = view.landed;
             self.revealed.replace(None);
-            window.focus(&self.focus, cx);
+            self.typed = None;
+            self.refused_shown = false;
             self.entered = true;
+            self.focus_search(window, cx);
         }
+        if self.typed != Some(view.text.revision) {
+            let first = self.typed.is_none();
+            self.typed = Some(view.text.revision);
+            let text = view.text.text.clone();
+            self.search
+                .update(cx, |state, cx| state.set_value(text, window, cx));
+            if !first {
+                self.focus_search(window, cx);
+            }
+        }
+        let retry_held = held.as_deref() == Some(REFUSED_RETRY_ID);
+        if retry_held && view.refused.is_none() {
+            self.focus_search(window, cx);
+        }
+        self.refused_shown = view.refused.is_some();
         let ended = held.as_deref() == Some(list_end::more_id(ListId::AddExisting).as_str())
             && view
                 .end
                 .as_ref()
                 .is_none_or(|end| !list_end::has_button(end));
         if ended {
-            window.focus(&self.focus, cx);
+            if view.rows.is_empty() {
+                self.focus_search(window, cx);
+            } else {
+                window.focus(&self.focus, cx);
+            }
             if let Some(added) = &view.added {
                 self.handle.send(Intent::HighlightCandidate {
                     key: added.key.clone(),
@@ -172,7 +212,7 @@ impl AttachControls {
     }
 
     pub fn refocus(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.focus, cx);
+        self.focus_search(window, cx);
     }
 }
 
@@ -327,6 +367,52 @@ fn inside(bounds: Option<Bounds<Pixels>>, at: Point<Pixels>) -> bool {
     bounds.is_some_and(|bounds| bounds.contains(&at))
 }
 
+fn search_parts(
+    view: &CandidatesView,
+    attach: &AttachControls,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let mut parts = vec![
+        filter::boxed(filter::text_box(
+            SEARCH_ID,
+            copy::SEARCH_ISSUES,
+            &attach.search,
+            true,
+        ))
+        .into_any_element(),
+    ];
+    if let Some(line) = &view.refused {
+        parts.push(
+            refused_filter::render_as(
+                REFUSED_ID,
+                Intent::TryCandidatesAgain,
+                line,
+                &Pending::default(),
+                handle,
+                cx,
+            )
+            .into_any_element(),
+        );
+    }
+    if let Some(text) = &view.no_match {
+        parts.push(
+            h_flex()
+                .flex_none()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(quiet_line(EMPTY_ID, text, cx))
+                .child(
+                    button(CLEAR_ID, copy::CLEAR_FILTERS)
+                        .on_click(send(handle, Intent::ClearCandidateText)),
+                )
+                .into_any_element(),
+        );
+    }
+    parts
+}
+
 pub fn render(
     view: &CandidatesView,
     attach: &AttachControls,
@@ -366,6 +452,9 @@ pub fn render(
         panel = panel.track_focus(&focus);
         a11y::update(PICKER_ID, |node| node.focus = Some(stored));
     }
+    for part in search_parts(view, attach, handle, cx) {
+        panel = panel.child(part);
+    }
     if let Some(nothing) = &view.nothing {
         panel = panel.child(note(
             &format!("{ATTACH_PREFIX}-none"),
@@ -374,7 +463,11 @@ pub fn render(
         ));
     }
     if !view.rows.is_empty() {
-        panel = panel.child(listbox(view, attach, handle));
+        panel = panel.child(dimmed::dimmed(
+            listbox(view, attach, handle),
+            view.dimmed,
+            OPTIONS_ID,
+        ));
     }
     if let Some(end) = &view.end {
         panel = panel.child(
@@ -390,6 +483,7 @@ pub fn render(
     let leave_handle = Rc::clone(handle);
     let choose_handle = Rc::clone(handle);
     let listbox_focus = attach.focus.clone();
+    let search_focus = attach.search.read(cx).focus_handle(cx);
     let refresh = Rc::clone(&attach.refresh_bounds);
     let pressed_out = Rc::clone(&attach.pressed_out);
     let marks = Rc::clone(&attach.pressed_out);
@@ -410,7 +504,7 @@ pub fn render(
                 "down" => step_handle.send(Intent::MoveAttachHighlight { down: true }),
                 "up" => step_handle.send(Intent::MoveAttachHighlight { down: false }),
                 "escape" => close_handle.send(Intent::CloseAttachPicker),
-                "enter" if listbox_focus.is_focused(window) => {
+                "enter" if listbox_focus.is_focused(window) || search_focus.is_focused(window) => {
                     choose_handle.send(Intent::ChooseAttachHighlight);
                 }
                 _ => return,

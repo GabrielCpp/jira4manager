@@ -8,6 +8,7 @@ use super::epics::{await_gone, open_epic};
 pub const ADD: &str = "epic-add-existing";
 pub const PICKER: &str = "epic-add-existing-picker";
 pub const OPTIONS: &str = "epic-add-existing-options";
+pub const SEARCH: &str = "epic-add-existing-search";
 pub const COUNT: &str = "epic-add-existing-count";
 pub const NONE: &str = "epic-add-existing-none";
 pub const LOADING: &str = "epic-add-existing-loading";

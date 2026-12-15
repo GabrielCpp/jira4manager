@@ -132,7 +132,7 @@ impl Ui<'_> {
 }
 
 pub const SIGN_IN_TOAST: Duration = Duration::from_secs(5);
-pub const FILTER: &str = "board-filter-text";
+pub const FILTER: &str = "issues-filter-text";
 
 pub fn opened_backlog<'c>(cx: &'c mut TestAppContext, fake: &FakeJira) -> Ui<'c> {
     let mut ui = signed_in_to_backlog(cx, fake, "CASE");
@@ -213,6 +213,14 @@ pub fn signed_in_to_board<'c>(
 pub fn rank_world() -> FakeJira {
     let fake = FakeJira::mockup_world();
     scenario::board_rank(&fake);
+    fake
+}
+
+pub fn site(settings: &[&str]) -> FakeJira {
+    let fake = FakeJira::mockup_world();
+    for setting in settings {
+        scenario::apply(&fake, setting).unwrap();
+    }
     fake
 }
 

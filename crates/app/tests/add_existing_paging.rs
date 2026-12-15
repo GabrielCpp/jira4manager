@@ -7,8 +7,9 @@ use jira_api::scenario;
 use jira_api::scenario::parent_of;
 use support::epics::{await_gone, child_keys, focus_is, row};
 use support::picker::{
-    CASE, COUNT, END, LOADING, MORE, NONE, OPTIONS, PICKER, candidate, count, end, highlighted,
-    hold_page, is_closed, large, listed, more, open_large, open_read, open_unanswered, option,
+    CASE, COUNT, END, LOADING, MORE, NONE, OPTIONS, PICKER, SEARCH, candidate, count, end,
+    highlighted, hold_page, is_closed, large, listed, more, open_large, open_read, open_unanswered,
+    option,
 };
 use support::{Ui, none, some};
 
@@ -67,13 +68,13 @@ fn a_large_list_opens_on_a_thousand_in_one_listbox_with_no_group_or_search(
         third.label,
         format!("{} Candidate 3, in Audit trail", candidate(&fake, 3))
     );
-    none(ui.find("epic-add-existing-search"));
+    some(ui.find("epic-add-existing-search"));
     none(
         ui.nodes()
             .into_iter()
             .filter(|node| node.id.starts_with("epic-add-existing-group-")),
     );
-    focus_is(&mut ui, OPTIONS);
+    focus_is(&mut ui, SEARCH);
     assert_eq!(highlighted(&mut ui), Some(candidate(&fake, 1)));
     let options = ui.bounds(OPTIONS);
     let end = ui.bounds(END);
@@ -206,7 +207,7 @@ fn the_last_candidate_leaves_the_empty_text_with_the_keyboard_in_the_picker(
     none(ui.find(END));
     none(ui.find(MORE));
     some(ui.find(PICKER));
-    focus_is(&mut ui, PICKER);
+    focus_is(&mut ui, SEARCH);
 }
 
 #[gpui::test]
@@ -222,11 +223,11 @@ fn the_first_page_on_its_way_reads_loading_and_holds_the_keyboard(cx: &mut TestA
     none(listed(&mut ui));
     none(ui.find(MORE));
     none(ui.find(END));
-    focus_is(&mut ui, PICKER);
+    focus_is(&mut ui, SEARCH);
     held.release();
     await_gone(&mut ui, LOADING);
     assert_eq!(count(&mut ui), "1,000+ issues");
-    focus_is(&mut ui, OPTIONS);
+    focus_is(&mut ui, SEARCH);
 }
 
 #[gpui::test]
@@ -252,7 +253,7 @@ fn a_failed_first_page_says_so_and_try_again_reads_it(cx: &mut TestAppContext) {
     held.release();
     await_gone(&mut ui, LOADING);
     assert_eq!(count(&mut ui), "1,000+ issues");
-    focus_is(&mut ui, OPTIONS);
+    focus_is(&mut ui, SEARCH);
     assert_eq!(listed(&mut ui).len(), 7);
 }
 
@@ -357,8 +358,10 @@ fn a_failed_first_page_of_a_refresh_keeps_the_rows_and_try_again_starts_over(
 fn the_keyboard_reaches_the_end_and_back(cx: &mut TestAppContext) {
     let (_, mut ui) = open_large(cx, 2812);
     open_read(&mut ui);
-    focus_is(&mut ui, OPTIONS);
+    focus_is(&mut ui, SEARCH);
 
+    ui.press("tab");
+    focus_is(&mut ui, OPTIONS);
     ui.press("tab");
 
     focus_is(&mut ui, MORE);
@@ -367,6 +370,9 @@ fn the_keyboard_reaches_the_end_and_back(cx: &mut TestAppContext) {
     assert!(button.top() >= options.bottom());
     ui.press("shift-tab");
     focus_is(&mut ui, OPTIONS);
+    ui.press("shift-tab");
+    focus_is(&mut ui, SEARCH);
+    ui.press("tab");
     ui.press("tab");
     ui.activate("enter");
     settle_until(&mut ui, shows("2,000 shown. Jira has more."));

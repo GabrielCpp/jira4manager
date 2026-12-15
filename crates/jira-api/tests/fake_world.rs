@@ -4382,6 +4382,7 @@ async fn the_port_reads_a_board_configuration_and_its_list() {
 
     let configuration = fake.board_configuration(2).await.unwrap();
     let query = BoardIssueQuery {
+        clauses: Vec::new(),
         list: CardList::Board {
             board_id: 2,
             sub_query: configuration.sub_query,
@@ -4520,6 +4521,7 @@ async fn the_port_reads_a_sprint_list_under_its_own_call() {
     let mix = scenario::sprint_mix(&fake, None);
     let configuration = fake.board_configuration(1).await.unwrap();
     let query = BoardIssueQuery {
+        clauses: Vec::new(),
         list: CardList::Sprint {
             sprint_id: 14,
             project_key: "CASE".to_owned(),
@@ -4907,6 +4909,7 @@ async fn the_port_reads_each_section_list_under_its_own_call() {
     let fake = FakeJira::mockup_world();
     let mix = scenario::backlog_mix(&fake);
     let section = |list| SectionQuery {
+        clauses: Vec::new(),
         list,
         project_key: "CASE".to_owned(),
     };
@@ -5230,6 +5233,7 @@ async fn the_port_reads_the_filter_and_the_fallback_search_under_their_calls() {
     let listed = fake
         .section_page(
             &SectionQuery {
+                clauses: Vec::new(),
                 list: SectionList::Kanban(2),
                 project_key: "CASE1".to_owned(),
             },

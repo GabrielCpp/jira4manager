@@ -492,10 +492,7 @@ pub struct ToolbarView {
     pub count: Option<String>,
     pub count_quiet: bool,
     pub indicator: Indicator,
-    pub text: TextBoxView,
-    pub types: TypePickerView,
-    pub assignee: AssigneePickerView,
-    pub pills: Vec<PillView>,
+    pub filters: FilterBarView,
     pub jql: Option<String>,
 }
 
@@ -542,13 +539,9 @@ pub struct PickerTick {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilterBarView {
-    pub types: Vec<TypeChip>,
-    pub text: String,
-    pub text_revision: u64,
-    pub clear: Option<ClearView>,
-    pub enabled: bool,
-    pub jql: Option<String>,
-    pub jql_note: Option<String>,
+    pub text: TextBoxView,
+    pub types: TypePickerView,
+    pub assignee: AssigneePickerView,
     pub pills: Vec<PillView>,
 }
 
@@ -597,7 +590,6 @@ pub struct ValueView {
     pub token: String,
     pub text: String,
     pub ticked: bool,
-    pub count: Option<usize>,
     pub label: String,
     pub group: Option<EpicGroup>,
     pub tag: Option<String>,
@@ -608,19 +600,6 @@ pub struct ValueView {
 pub enum PillFooter {
     Pick,
     Selected(usize),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TypeChip {
-    pub id: Option<String>,
-    pub name: String,
-    pub letter: String,
-    pub selected: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ClearView {
-    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -751,6 +730,9 @@ pub struct BoardBarView {
     pub filters: FilterBarView,
     pub count: Option<String>,
     pub count_quiet: bool,
+    pub jql: Option<String>,
+    pub refused: Option<RefusedFilterView>,
+    pub dimmed: bool,
 }
 
 pub type BoardView = BoardPage<BoardContent>;
@@ -961,6 +943,10 @@ pub struct CandidatesView {
     pub count_quiet: bool,
     pub rows: Vec<CandidateRow>,
     pub nothing: Option<String>,
+    pub no_match: Option<String>,
+    pub text: TextBoxView,
+    pub refused: Option<RefusedFilterView>,
+    pub dimmed: bool,
     pub end: Option<ListEndView>,
     pub added: Option<Added>,
     pub landed: u64,
@@ -1332,9 +1318,6 @@ pub enum Intent {
         key: String,
     },
     ToggleShowDone,
-    ChooseType {
-        id: Option<String>,
-    },
     ToggleTypeList,
     CloseTypeList,
     ClearTypes,
@@ -1474,6 +1457,11 @@ pub enum Intent {
         key: String,
     },
     CloseAttachPicker,
+    SetCandidateText {
+        text: String,
+    },
+    ClearCandidateText,
+    TryCandidatesAgain,
     CloseCreate,
     ChooseCreateType {
         id: String,

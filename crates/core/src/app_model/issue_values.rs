@@ -59,10 +59,7 @@ impl AppModel {
     }
 
     pub(super) fn try_pill_again(&mut self, pill: Pill) -> Vec<Cmd> {
-        if self.filter_scope() != Some(FilterScope::Issues) {
-            return Vec::new();
-        }
-        let Some(project) = self.issues_project() else {
+        let Some((_, project)) = self.in_scope() else {
             return Vec::new();
         };
         let failed = self
@@ -109,7 +106,7 @@ impl AppModel {
     }
 
     pub(super) fn refresh_values(&mut self) -> Vec<Cmd> {
-        let Some(project) = self.issues_project() else {
+        let Some(project) = self.current.clone() else {
             return Vec::new();
         };
         let mut again: Vec<Pill> = self
@@ -117,7 +114,10 @@ impl AppModel {
             .lists_mut()
             .filter_map(|(pill, list)| list.refreshed().then_some(pill))
             .collect();
-        if let Some(open) = self.filters.values.open
+        let open = [FilterScope::Issues, FilterScope::Board]
+            .into_iter()
+            .find_map(|scope| self.filters_of(scope).values.open);
+        if let Some(open) = open
             && !again.contains(&open)
             && self
                 .values

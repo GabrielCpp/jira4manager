@@ -242,6 +242,7 @@ pub fn toolbar_view(harness: &CoreHarness) -> ToolbarView {
 
 pub fn ticked_types(harness: &CoreHarness) -> Vec<String> {
     toolbar_view(harness)
+        .filters
         .types
         .options
         .into_iter()
@@ -260,13 +261,11 @@ pub fn picker_type_id(picker: &TypePickerView, name: &str) -> String {
         .clone()
 }
 
-pub fn type_id(filters: FilterBarView, name: &str) -> Option<String> {
-    filters
-        .types
-        .into_iter()
-        .find(|chip| chip.name == name)
-        .unwrap_or_else(|| panic!("expected a chip named {name}"))
-        .id
+pub fn tick_bar_type(harness: &CoreHarness, filters: &FilterBarView, name: &str) {
+    let id = picker_type_id(&filters.types, name);
+    harness.send(Intent::TickType { id });
+    after_pause(harness);
+    harness.settle();
 }
 
 pub fn pill_list(filters: FilterBarView, pill: Pill) -> PillList {
@@ -297,11 +296,17 @@ pub fn after_pause(harness: &CoreHarness) {
     harness.advance(j4m_core::PAUSE);
 }
 
+pub fn filter_by_text(harness: &CoreHarness, text: &str) {
+    type_text(harness, text);
+    after_pause(harness);
+    harness.settle();
+}
+
 pub fn tick_type(harness: &CoreHarness, name: &str) {
-    if !toolbar_view(harness).types.open {
+    if !toolbar_view(harness).filters.types.open {
         harness.send(Intent::ToggleTypeList);
     }
-    let id = picker_type_id(&toolbar_view(harness).types, name);
+    let id = picker_type_id(&toolbar_view(harness).filters.types, name);
     harness.send(Intent::TickType { id });
 }
 

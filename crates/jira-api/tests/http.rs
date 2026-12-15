@@ -2928,6 +2928,7 @@ async fn the_kanban_backlog_list_is_asked_by_token_with_no_jql_or_start() {
         .await;
     let jira = client_for(&server);
     let query = SectionQuery {
+        clauses: Vec::new(),
         list: SectionList::Kanban(2),
         project_key: "CASE1".to_owned(),
     };
@@ -2953,6 +2954,7 @@ async fn a_refused_kanban_backlog_list_carries_the_400_and_its_message() {
         .await;
     let jira = client_for(&server);
     let query = SectionQuery {
+        clauses: Vec::new(),
         list: SectionList::Kanban(2),
         project_key: "CASE1".to_owned(),
     };
@@ -3089,6 +3091,7 @@ async fn an_unknown_board_configuration_is_a_404_status() {
 
 fn board_query(sub_query: Option<&str>) -> BoardIssueQuery {
     BoardIssueQuery {
+        clauses: Vec::new(),
         list: CardList::Board {
             board_id: 3,
             sub_query: sub_query.map(str::to_owned),
@@ -3099,6 +3102,7 @@ fn board_query(sub_query: Option<&str>) -> BoardIssueQuery {
 
 fn sprint_query() -> BoardIssueQuery {
     BoardIssueQuery {
+        clauses: Vec::new(),
         list: CardList::Sprint {
             sprint_id: 14,
             project_key: "CASE".to_owned(),
@@ -3261,6 +3265,7 @@ async fn each_section_list_asks_the_row_fields_under_the_project_clause_by_token
             .await;
         let jira = client_for(&server);
         let query = SectionQuery {
+            clauses: Vec::new(),
             list,
             project_key: "CASE".to_owned(),
         };

@@ -1,15 +1,18 @@
 use jira_api::{AllowedValue, IssueType};
 
 use super::attach::Landing;
+use super::board_filters::FilterScope;
 use super::list_end::{added, end_view, page_cmds};
 use super::{AppModel, Cmd, Msg, PageQuery, Place, timer};
 use crate::copy;
 use crate::jql::ListQuery;
 use crate::snapshot::{
-    Added, Intent, ListEndView, ListId, PickerTick, RefusedFilterView, TextBoxView, TypePickerView,
+    Added, FilterBarView, Intent, ListEndView, ListId, PickerTick, RefusedFilterView, TextBoxView,
+    TypePickerView,
 };
+use crate::state::filter_run::FilterRun;
 use crate::state::groups::ListKind;
-use crate::state::issue_list::{IssuesState, ProjectMemory, ShowDone};
+use crate::state::issue_list::{IssuesState, ShowDone};
 use crate::state::issue_lists::{FilterState, IssueLists, Outcome, Routed};
 use crate::state::paged_list::{Ask, PageAnswer};
 use crate::state::pause;
@@ -23,17 +26,17 @@ pub(super) fn view_count(lists: &IssueLists) -> (String, bool) {
     (copy::issues_counted(rows, cut), lists.paging())
 }
 
-pub(super) fn refused_view(lists: &IssueLists, people_loading: bool) -> Option<RefusedFilterView> {
-    let message = lists.refused.message()?;
-    let source = lists.refused.source()?;
+pub(super) fn refused_view(run: &FilterRun, people_loading: bool) -> Option<RefusedFilterView> {
+    let message = run.refused.message()?;
+    let source = run.refused.source()?;
     Some(RefusedFilterView {
         source,
         message: message.to_owned(),
         retry_enabled: match source {
-            LineSource::Filters => lists.idle(),
+            LineSource::Filters => run.idle(),
             LineSource::People => !people_loading,
         },
-        announcement: lists.refused.announcement(),
+        announcement: run.refused.announcement(),
     })
 }
 
@@ -87,6 +90,9 @@ impl AppModel {
 
     pub(super) fn timer_fired(&mut self, generation: u64) -> Vec<Cmd> {
         if pause::is_tick(generation) {
+            if let Some(cmds) = self.candidate_pause_ended(generation) {
+                return cmds;
+            }
             self.pause_ended(generation)
         } else {
             timer(self.messages.expire(generation))
@@ -186,10 +192,7 @@ impl AppModel {
             } => self.ask_list_again(*kind),
             Intent::TryFilterAgain => self.try_filter_again(),
             Intent::ToggleTypeList => self.toggle_type_list(),
-            Intent::CloseTypeList => {
-                self.filters.types_open = false;
-                Vec::new()
-            }
+            Intent::CloseTypeList => self.close_type_list(),
             Intent::ClearTypes => self.clear_types(),
             Intent::ToggleAssigneeList => self.toggle_assignee_list(),
             Intent::CloseAssigneeList => self.close_assignee_list(),
@@ -345,9 +348,9 @@ impl AppModel {
     }
 
     pub(super) fn filter_in_flight(&self, project: &str) -> bool {
-        self.memories
-            .get(project)
-            .is_some_and(|memory| !memory.lists.idle() || memory.lists.refused.message().is_some())
+        self.memories.get(project).is_some_and(|memory| {
+            !memory.lists.idle() || memory.lists.run.refused.message().is_some()
+        })
     }
 
     pub(super) fn filter_is_sent(&self, project: &str) -> bool {
@@ -381,24 +384,38 @@ impl AppModel {
     }
 
     fn toggle_type_list(&mut self) -> Vec<Cmd> {
-        if self.place != Place::Main || self.shown_memory().is_none() {
+        let Some(scope) = self.filter_scope() else {
             return Vec::new();
-        }
-        self.filters.types_open = !self.filters.types_open;
-        if self.filters.types_open {
-            self.filters.values.close_list();
+        };
+        let filters = self.filters_mut(scope);
+        filters.types_open = !filters.types_open;
+        if filters.types_open {
+            filters.values.close_list();
         }
         Vec::new()
     }
 
-    pub(super) fn type_picker(&self, memory: &ProjectMemory, enabled: bool) -> TypePickerView {
-        let offered = memory.types.as_deref().unwrap_or_default();
-        let ticked = &self.filters.type_ids;
+    pub(super) fn close_type_list(&mut self) -> Vec<Cmd> {
+        if let Some(scope) = self.filter_scope() {
+            self.filters_mut(scope).types_open = false;
+        }
+        Vec::new()
+    }
+
+    pub(super) fn type_picker(
+        &self,
+        scope: FilterScope,
+        project: &str,
+        enabled: bool,
+    ) -> TypePickerView {
+        let offered = self.offered_types(project);
+        let filters = self.filters_of(scope);
+        let ticked = &filters.type_ids;
         let names = type_names(offered, ticked);
         TypePickerView {
             name: copy::type_button(&names),
             enabled,
-            open: enabled && self.filters.types_open,
+            open: enabled && filters.types_open,
             ticked: !ticked.is_empty(),
             options: offered
                 .iter()
@@ -408,6 +425,15 @@ impl AppModel {
                     ticked: ticked.contains(&kind.id),
                 })
                 .collect(),
+        }
+    }
+
+    pub(super) fn idle_filters(&self) -> FilterBarView {
+        FilterBarView {
+            text: self.text_box(FilterScope::Issues, false),
+            types: Self::idle_type_picker(),
+            assignee: Self::idle_assignee_picker(),
+            pills: self.value_pills(FilterScope::Issues, false),
         }
     }
 
@@ -428,6 +454,17 @@ impl AppModel {
         cmds
     }
 
+    pub(super) fn start_filter_pause(&mut self) -> Vec<Cmd> {
+        match self.filter_scope() {
+            Some(FilterScope::Board) => self.start_board_pause(),
+            Some(FilterScope::Issues) => match self.issues_project() {
+                Some(project) => self.start_pause(&project),
+                None => Vec::new(),
+            },
+            None => Vec::new(),
+        }
+    }
+
     fn retain_after_tick(&mut self, project: &str) -> Vec<Cmd> {
         let Some(memory) = self.memories.get_mut(project) else {
             return Vec::new();
@@ -439,52 +476,57 @@ impl AppModel {
     }
 
     pub(super) fn tick_type(&mut self, id: &str) -> Vec<Cmd> {
-        if self.place != Place::Main {
-            return Vec::new();
-        }
-        let Some(project) = self.issues_project() else {
+        let Some(scope) = self.filter_scope() else {
             return Vec::new();
         };
-        let Some((_, memory)) = self.shown_memory() else {
+        let Some(project) = self.scope_project(scope) else {
             return Vec::new();
         };
-        let offered = memory.types.clone().unwrap_or_default();
+        let offered = self.offered_types(&project).to_vec();
         if !offered.iter().any(|kind| kind.id == id) {
             return Vec::new();
         }
-        self.filters.tick_type(id, &offered);
-        self.start_pause(&project)
+        self.filters_mut(scope).tick_type(id, &offered);
+        self.start_filter_pause()
     }
 
     pub(super) fn clear_types(&mut self) -> Vec<Cmd> {
-        let Some(project) = self.main_issues_project() else {
+        let Some(scope) = self.filter_scope() else {
             return Vec::new();
         };
-        if self.shown_memory().is_none() || self.filters.type_ids.is_empty() {
+        if self.filters_of(scope).type_ids.is_empty() {
             return Vec::new();
         }
-        self.filters.type_ids.clear();
-        self.send_now(&project)
+        self.filters_mut(scope).type_ids.clear();
+        self.send_filter_now()
     }
 
-    pub(super) fn clear_issue_filters(&mut self) -> Vec<Cmd> {
-        let Some(project) = self.main_issues_project() else {
+    pub(super) fn clear_filters(&mut self) -> Vec<Cmd> {
+        let Some(scope) = self.filter_scope() else {
             return Vec::new();
         };
-        let Some(memory) = self.memories.get(&project) else {
+        let Some(run) = self.run_of(scope) else {
             return Vec::new();
         };
-        if self.shown_memory().is_none() {
-            return Vec::new();
-        }
-        let idle = !self.filter_in_flight(&project);
-        let unfiltered = memory.lists.answered().is_empty();
-        let set = self.filters.active();
-        self.filters.reset();
+        let idle = !run.in_flight();
+        let unfiltered = run.answered().is_empty();
+        let set = self.filters_of(scope).active();
+        self.filters_mut(scope).reset();
         if !set && unfiltered && idle {
             return Vec::new();
         }
-        self.send_now(&project)
+        self.send_filter_now()
+    }
+
+    pub(super) fn send_filter_now(&mut self) -> Vec<Cmd> {
+        match self.filter_scope() {
+            Some(FilterScope::Board) => self.send_board_filter(),
+            Some(FilterScope::Issues) => match self.issues_project() {
+                Some(project) => self.send_now(&project),
+                None => Vec::new(),
+            },
+            None => Vec::new(),
+        }
     }
 
     pub(super) fn send_now(&mut self, project: &str) -> Vec<Cmd> {
@@ -494,25 +536,23 @@ impl AppModel {
         cmds
     }
 
-    pub(super) fn set_issues_text(&mut self, typed: &str) -> Vec<Cmd> {
-        let text = typed.replace(['\r', '\n'], " ");
-        if text == self.filters.text {
-            return Vec::new();
-        }
-        let Some(project) = self.main_issues_project() else {
+    pub(super) fn set_filter_text(&mut self, typed: &str) -> Vec<Cmd> {
+        let Some(scope) = self.filter_scope() else {
             return Vec::new();
         };
-        if self.shown_memory().is_none() {
+        let text = typed.replace(['\r', '\n'], " ");
+        if text == self.filters_of(scope).text {
             return Vec::new();
         }
-        self.filters.text = text;
-        self.start_pause(&project)
+        self.filters_mut(scope).text = text;
+        self.start_filter_pause()
     }
 
-    pub(super) fn text_box(&self, enabled: bool) -> TextBoxView {
+    pub(super) fn text_box(&self, scope: FilterScope, enabled: bool) -> TextBoxView {
+        let filters = self.filters_of(scope);
         TextBoxView {
-            text: self.filters.text.clone(),
-            revision: self.filters.revision,
+            text: filters.text.clone(),
+            revision: filters.revision,
             enabled,
         }
     }
@@ -521,22 +561,29 @@ impl AppModel {
         if !self.pause.ends(generation) {
             return Vec::new();
         }
-        let Some(project) = self.main_issues_project() else {
-            return Vec::new();
+        let cmds = match self.filter_scope() {
+            Some(FilterScope::Board) => self.send_board_filter(),
+            Some(FilterScope::Issues) => match self.main_issues_project() {
+                Some(project) => self.send_filter(&project),
+                None => Vec::new(),
+            },
+            None => Vec::new(),
         };
-        let cmds = self.send_filter(&project);
         self.retain_highlight();
         cmds
     }
 
     fn try_filter_again(&mut self) -> Vec<Cmd> {
+        if self.filter_scope() == Some(FilterScope::Board) {
+            return self.try_board_filter_again();
+        }
         let Some(project) = self.main_issues_project() else {
             return Vec::new();
         };
         let line = self
             .memories
             .get(&project)
-            .and_then(|memory| memory.lists.refused.source());
+            .and_then(|memory| memory.lists.run.refused.source());
         if line == Some(LineSource::People) {
             return self.try_people_again();
         }
@@ -634,15 +681,12 @@ impl AppModel {
             Outcome::Paged => {}
             Outcome::Landed => {
                 if let Some(memory) = self.memories.get_mut(project) {
-                    memory.lists.refused.clear(LineSource::Filters);
+                    memory.lists.run.refused.clear(LineSource::Filters);
                 }
             }
             Outcome::Refused(error) => {
                 if let Some(memory) = self.memories.get_mut(project) {
-                    memory
-                        .lists
-                        .refused
-                        .raise(LineSource::Filters, copy::filter_refusal_line(&error));
+                    memory.lists.run.refuse(copy::filter_refusal_line(&error));
                 }
             }
             Outcome::RefreshFailed(line) => {
@@ -680,7 +724,7 @@ impl AppModel {
         memory.show_done = ShowDone::Off;
         let routed = memory.lists.show_done_off();
         if routed.outcome == Outcome::Landed {
-            memory.lists.refused.clear(LineSource::Filters);
+            memory.lists.run.refused.clear(LineSource::Filters);
         }
         Self::stop_cmds(&routed.stop)
     }

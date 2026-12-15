@@ -16,7 +16,7 @@ use support::board::{
     drawn_cards, four_columns, frames_after, headers, pane_reads, parts_of, refresh,
     retry_twice_with_the_board_list_held, signed_in_to_board, sprint_columns,
 };
-use support::board_filters::{CASE_TYPES, bar_stops};
+use support::board_filters::bar_stops;
 use support::epics::{assert_role, focus_is};
 use support::{Ui, assert_named, none, some};
 
@@ -457,7 +457,7 @@ fn tab_walks_scrum_cards_in_column_order_with_the_chip_after_its_card(cx: &mut T
     let tabs = ["board-tab-board", "board-tab-backlog"];
     let mut walk = vec!["refresh".to_owned()];
     walk.extend(tabs.map(str::to_owned));
-    walk.extend(bar_stops(&CASE_TYPES));
+    walk.extend(bar_stops());
     walk.push(card(&mix.keys[0]));
     walk.push(chip_of(&mix.keys[0]));
     walk.push(format!("{}-label-0", card(&mix.keys[0])));

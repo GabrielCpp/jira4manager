@@ -15,9 +15,7 @@ use jira_api::local_jira::{BoardDef, Call, FakeJira, Held};
 use jira_api::scenario::{self, KanbanRank, forget_issue, kanban_rank, set_boards};
 use jira_api::world::ScreenKind;
 use support::backlog::{range, toggle};
-use support::{
-    count, message_text, offered_id, pane_view, rate_limited, signed_out_quietly, type_text,
-};
+use support::{count, message_text, offered_id, pane_view, rate_limited, signed_out_quietly};
 
 const SIGN_IN_TOAST: Duration = Duration::from_secs(5);
 const NO_ANSWER: Duration = Duration::from_secs(30);
@@ -758,8 +756,7 @@ fn a_filter_drops_the_selected_rows_it_hides_and_the_move_takes_the_rest() {
     }
     let summary = row(&held.harness, &first).summary;
 
-    type_text(&held.harness, &summary);
-    held.harness.settle();
+    support::filter_by_text(&held.harness, &summary);
 
     let bar = selection(&held.harness).unwrap();
     assert_eq!(bar.keys, std::slice::from_ref(&first));

@@ -930,6 +930,20 @@ struct SectionFault {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextAnswer {
+    Refused(String),
+    Limited,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TextFault {
+    project: String,
+    section: Option<FakeSection>,
+    word: String,
+    answer: TextAnswer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListFault {
     PageFails {
         group: FakeGroup,
@@ -1305,6 +1319,7 @@ pub struct World {
     list_faults: Vec<ListFault>,
     failed_pages: BTreeMap<usize, BTreeSet<String>>,
     section_faults: Vec<SectionFault>,
+    text_faults: Vec<TextFault>,
     unreadable_filters: BTreeSet<u32>,
     filter_faults: Vec<FilterFault>,
     people_faults: Vec<PeopleFault>,
@@ -2637,16 +2652,12 @@ impl World {
         next_page_token: Option<&str>,
     ) -> Outcome {
         let (query, hits) = self.found(text)?;
-        self.refuse_unknown_types(&query)?;
-        self.refuse_unknown_people(&query)?;
-        self.refuse_unknown_keys(&query)?;
-        self.refuse_unknown_parents(&query)?;
-        self.refuse_unknown_priorities(&query)?;
-        self.refuse_unknown_statuses(&query)?;
+        self.refuse_unknown(&query)?;
         self.meet_epic_read_fault(&query, next_page_token)?;
         self.meet_group_search(&query, next_page_token)?;
         if let Some(section) = self.fallback_section(&query) {
             self.meet_section_fault(section, next_page_token)?;
+            self.meet_text_fault(Some(section), None, &query)?;
         }
         self.token_page(text, &hits, max_results, fields, next_page_token)
     }
@@ -2731,6 +2742,58 @@ impl World {
             .flat_map(|f| &f.values)
             .filter(|value| !value.eq_ignore_ascii_case("empty"))
             .find(|value| !known(value))
+    }
+
+    fn refuse_unknown(&self, query: &Query) -> Result<(), Refusal> {
+        self.refuse_unknown_types(query)?;
+        self.refuse_unknown_people(query)?;
+        self.refuse_unknown_keys(query)?;
+        self.refuse_unknown_parents(query)?;
+        self.refuse_unknown_priorities(query)?;
+        self.refuse_unknown_statuses(query)
+    }
+
+    pub fn add_text_fault(
+        &mut self,
+        project: &str,
+        section: Option<FakeSection>,
+        word: &str,
+        answer: TextAnswer,
+    ) {
+        self.text_faults.push(TextFault {
+            project: project.to_owned(),
+            section,
+            word: word.to_lowercase(),
+            answer,
+        });
+    }
+
+    fn meet_text_fault(
+        &self,
+        section: Option<FakeSection>,
+        project: Option<&str>,
+        query: &Query,
+    ) -> Result<(), Refusal> {
+        let typed: BTreeSet<String> = leaves_of(query, Field::Text)
+            .flat_map(|filter| &filter.values)
+            .flat_map(|value| words(value))
+            .collect();
+        for fault in &self.text_faults {
+            let here = match section {
+                Some(_) => fault.section == section,
+                None => {
+                    fault.section.is_none()
+                        && project.is_some_and(|key| key.eq_ignore_ascii_case(&fault.project))
+                }
+            };
+            if here && typed.contains(&fault.word) {
+                return Err(match &fault.answer {
+                    TextAnswer::Refused(message) => Refusal::new(400, message),
+                    TextAnswer::Limited => Refusal::limited(0),
+                });
+            }
+        }
+        Ok(())
     }
 
     fn refuse_unknown_people(&self, query: &Query) -> Result<(), Refusal> {
@@ -2963,7 +3026,7 @@ impl World {
                 .filters
                 .iter()
                 .chain(query.group_leaves())
-                .any(|f| matches!(f.field, Field::Parent | Field::Text))
+                .any(|f| f.field == Field::Parent)
     }
 
     fn meet_group_search(&mut self, query: &Query, token: Option<&str>) -> Result<(), Refusal> {
@@ -2974,6 +3037,9 @@ impl World {
             && let Some(refusal) = self.filter_refusal(&searched)
         {
             return Err(refusal);
+        }
+        if searched.group == FakeGroup::Candidates {
+            self.meet_text_fault(None, Some(&searched.project), query)?;
         }
         let asked = token.unwrap_or_default();
         for (at, fault) in self.list_faults.iter_mut().enumerate() {
@@ -3155,6 +3221,81 @@ impl World {
         }
     }
 
+    fn section_positions(&self, project: &str, section: Option<FakeSection>) -> Vec<usize> {
+        let Some(def) = self.project(project) else {
+            return Vec::new();
+        };
+        (0..self.issues.len())
+            .filter(|at| {
+                let issue = &self.issues[*at];
+                if let Some(section) = section {
+                    return self.holds_section(section, issue);
+                }
+                let done = def
+                    .flow()
+                    .iter()
+                    .find(|(name, _)| *name == issue.status)
+                    .is_some_and(|(_, category)| category_matches("done", category));
+                issue.project.eq_ignore_ascii_case(project) && issue.issue_type != "Epic" && !done
+            })
+            .collect()
+    }
+
+    fn last_positions(
+        &self,
+        project: &str,
+        section: Option<FakeSection>,
+        count: usize,
+    ) -> Result<(Vec<usize>, Vec<usize>), String> {
+        let held = self.section_positions(project, section);
+        if count > held.len() {
+            return Err(format!(
+                "the section holds {} issues and {count} were asked",
+                held.len()
+            ));
+        }
+        let (rest, last) = held.split_at(held.len() - count);
+        Ok((rest.to_vec(), last.to_vec()))
+    }
+
+    pub fn word_the_last_issues(
+        &mut self,
+        project: &str,
+        section: Option<FakeSection>,
+        word: &str,
+        count: usize,
+    ) -> Result<(), String> {
+        let (_, last) = self.last_positions(project, section, count)?;
+        for at in last {
+            self.issues[at].summary.push(' ');
+            self.issues[at].summary.push_str(word);
+        }
+        Ok(())
+    }
+
+    pub fn type_the_last_issues(
+        &mut self,
+        project: &str,
+        section: Option<FakeSection>,
+        type_name: &str,
+        count: usize,
+    ) -> Result<(), String> {
+        let def = self
+            .project(project)
+            .ok_or_else(|| format!("no project {project}"))?;
+        if def.type_id(type_name).is_none() {
+            return Err(format!("project {project} has no type {type_name}"));
+        }
+        let (rest, last) = self.last_positions(project, section, count)?;
+        for at in rest {
+            "Task".clone_into(&mut self.issues[at].issue_type);
+        }
+        for at in last {
+            type_name.clone_into(&mut self.issues[at].issue_type);
+        }
+        Ok(())
+    }
+
     pub fn fill_section(&mut self, project: &str, section: FakeSection, name: &str, count: usize) {
         let gone: BTreeSet<String> = self
             .issues
@@ -3199,6 +3340,10 @@ impl World {
         self.meet_section_fault(FakeSection::Sprint(wanted), ask.token)?;
         let text = ask.stated_text();
         let query = text.map(parse_query).transpose()?;
+        if let Some(query) = &query {
+            self.refuse_unknown(query)?;
+            self.meet_text_fault(Some(FakeSection::Sprint(wanted)), None, query)?;
+        }
         let order = query
             .as_ref()
             .map(|query| query.order.clone())
@@ -4101,9 +4246,13 @@ impl World {
     pub fn board_issues(&mut self, id: &str, ask: &PageAsk) -> Outcome {
         let board = self.board(id)?.1.id;
         self.meet_section_fault(FakeSection::Cards(board), ask.token)?;
-        let (scope, hits) = self.board_hits("board", id, ask, |board, issue| {
-            self.shows_card(board, issue)
-        })?;
+        let (scope, hits) = self.board_hits(
+            "board",
+            id,
+            ask,
+            FakeSection::Cards(board),
+            |board, issue| self.shows_card(board, issue),
+        )?;
         self.token_page(&scope, &hits, ask.max_results, ask.fields, ask.token)
     }
 
@@ -4135,10 +4284,16 @@ impl World {
         self.meet_backlog_fault(id)?;
         let board = self.board(id)?.1.id;
         self.meet_section_fault(FakeSection::Backlog(board), ask.token)?;
-        let (scope, hits) = self.board_hits("backlog", id, ask, |board, issue| {
-            let planned = self.in_a_sprint(issue, |sprint| sprint.state != "closed");
-            board.keeps_in_backlog(&issue.status, planned)
-        })?;
+        let (scope, hits) = self.board_hits(
+            "backlog",
+            id,
+            ask,
+            FakeSection::Backlog(board),
+            |board, issue| {
+                let planned = self.in_a_sprint(issue, |sprint| sprint.state != "closed");
+                board.keeps_in_backlog(&issue.status, planned)
+            },
+        )?;
         self.token_page(&scope, &hits, ask.max_results, ask.fields, ask.token)
     }
 
@@ -4153,11 +4308,16 @@ impl World {
         list: &str,
         id: &str,
         ask: &PageAsk,
+        section: FakeSection,
         keeps: impl Fn(&BoardDef, &IssueRec) -> bool,
     ) -> Result<(String, Vec<usize>), Refusal> {
         let (def, board) = self.board(id)?;
         let text = ask.stated_text();
         let query = text.map(parse_query).transpose()?;
+        if let Some(query) = &query {
+            self.refuse_unknown(query)?;
+            self.meet_text_fault(Some(section), None, query)?;
+        }
         let hits = self.ordered(
             |issue| {
                 issue.project == def.key

@@ -1,13 +1,12 @@
-use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use jira_api::{IssueRow, ParentRef};
+use jira_api::ParentRef;
 
 use super::board_filters::FilterScope;
 use super::{AppModel, Cmd};
 use crate::copy;
 use crate::snapshot::{PillFooter, PillList, PillRead, PillSearch, PillView, ValueView};
-use crate::state::filter::{Filters, contains_needle, needle_of};
+use crate::state::filter::{contains_needle, needle_of};
 use crate::state::highlight;
 use crate::state::issue_values::Mark;
 use crate::state::read_list::ReadList;
@@ -21,54 +20,11 @@ enum Send {
     Now,
 }
 
-type PillSource<'a> = (Vec<Cow<'a, IssueRow>>, Cow<'a, HashMap<String, String>>);
-
 pub(super) struct ValueOption {
     pub key: ValueKey,
     pub text: String,
-    pub short: String,
     pub group: Option<EpicGroup>,
     pub mark: Mark,
-}
-
-#[derive(Default)]
-struct Collected {
-    keys: Vec<ValueKey>,
-    at: HashMap<String, usize>,
-    groups: HashMap<String, EpicGroup>,
-}
-
-impl Collected {
-    fn read(&mut self, key: ValueKey, group: Option<EpicGroup>) {
-        let token = key.token();
-        if let Some(group) = group {
-            self.groups.insert(token.clone(), group);
-        }
-        let blank = matches!(&key, ValueKey::Epic { summary, .. } if summary.is_empty());
-        match self.at.get(&token) {
-            Some(&at) if !blank => self.keys[at] = key,
-            _ => self.add(key),
-        }
-    }
-
-    fn add(&mut self, key: ValueKey) {
-        let token = key.token();
-        if let Some(&at) = self.at.get(&token) {
-            if let (
-                ValueKey::Epic { summary, .. },
-                ValueKey::Epic {
-                    summary: offered, ..
-                },
-            ) = (&mut self.keys[at], &key)
-                && summary.is_empty()
-            {
-                summary.clone_from(offered);
-            }
-        } else {
-            self.at.insert(token, self.keys.len());
-            self.keys.push(key);
-        }
-    }
 }
 
 pub(super) fn epic_summary(parent: &ParentRef, epics: &HashMap<String, String>) -> String {
@@ -79,41 +35,6 @@ pub(super) fn epic_summary(parent: &ParentRef, epics: &HashMap<String, String>) 
         .filter(|summary| !summary.is_empty())
         .or_else(|| epics.get(&parent.key).cloned())
         .unwrap_or_default()
-}
-
-pub(super) fn row_values(
-    row: &IssueRow,
-    pill: Pill,
-    epics: &HashMap<String, String>,
-) -> Vec<ValueKey> {
-    let fields = &row.fields;
-    match pill {
-        Pill::Epic => vec![match &fields.parent {
-            Some(parent) => ValueKey::Epic {
-                key: parent.key.clone(),
-                summary: epic_summary(parent, epics),
-            },
-            None => ValueKey::None,
-        }],
-        Pill::Label if fields.labels.is_empty() => vec![ValueKey::None],
-        Pill::Label => fields.labels.iter().cloned().map(ValueKey::Label).collect(),
-        Pill::Assignee => vec![match &fields.assignee {
-            Some(person) => ValueKey::Person {
-                account_id: person.account_id.clone(),
-                name: person.display_name.clone(),
-            },
-            None => ValueKey::None,
-        }],
-        Pill::Priority => fields
-            .priority
-            .iter()
-            .map(|priority| ValueKey::Priority {
-                id: priority.id.clone(),
-                name: priority.name.clone(),
-            })
-            .collect(),
-        Pill::Status => vec![ValueKey::Status(fields.status.name.clone())],
-    }
 }
 
 pub(super) fn caption(
@@ -145,97 +66,6 @@ pub(super) fn caption(
     }
 }
 
-pub(super) fn options<'a>(
-    rows: impl Iterator<Item = &'a IssueRow>,
-    epics: &HashMap<String, String>,
-    values: &ValueFilters,
-    pill: Pill,
-) -> Vec<ValueOption> {
-    let mut found = Collected::default();
-    let with_none = matches!(pill, Pill::Epic | Pill::Label | Pill::Assignee);
-    if with_none {
-        found.add(ValueKey::None);
-    }
-    for row in rows {
-        let group = row
-            .fields
-            .parent
-            .as_ref()
-            .filter(|_| pill == Pill::Epic)
-            .and_then(EpicGroup::read);
-        for key in row_values(row, pill, epics) {
-            if key == ValueKey::None && !with_none {
-                continue;
-            }
-            found.read(key, group);
-        }
-    }
-    for key in values.ticked(pill) {
-        found.add(key.clone());
-    }
-    let mut names: HashMap<String, usize> = HashMap::new();
-    for key in &found.keys {
-        if let ValueKey::Person { name, .. } = key {
-            *names.entry(name.clone()).or_default() += 1;
-        }
-    }
-    let groups = found.groups;
-    let mut listed: Vec<ValueOption> = found
-        .keys
-        .into_iter()
-        .map(|key| {
-            let (text, short) = caption(pill, &key, &names);
-            let group = match &key {
-                ValueKey::Epic { key: epic, .. } => Some(
-                    groups
-                        .get(&key.token())
-                        .or_else(|| values.epic_groups.get(epic))
-                        .copied()
-                        .unwrap_or(EpicGroup::Open),
-                ),
-                _ => None,
-            };
-            ValueOption {
-                key,
-                text,
-                short,
-                group,
-                mark: Mark::Plain,
-            }
-        })
-        .collect();
-    listed.sort_by(|left, right| {
-        left.group
-            .cmp(&right.group)
-            .then_with(|| left.key.order(&right.key))
-    });
-    listed
-}
-
-pub(super) fn counts<'a>(
-    rows: impl Iterator<Item = &'a IssueRow>,
-    epics: &HashMap<String, String>,
-    filters: &Filters,
-    pill: Pill,
-) -> HashMap<String, usize> {
-    let needle = filters.needle();
-    let needle = needle.as_deref();
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for row in rows {
-        if !filters.matches_except(row, needle, Some(pill)) {
-            continue;
-        }
-        let tokens: HashSet<String> = row_values(row, pill, epics)
-            .iter()
-            .map(ValueKey::token)
-            .collect();
-        for token in tokens {
-            *counts.entry(token).or_default() += 1;
-        }
-    }
-    counts
-}
-
 pub(super) fn shown<'a>(listed: &'a [ValueOption], search: &str) -> Vec<&'a ValueOption> {
     match needle_of(search) {
         Some(needle) => listed
@@ -255,21 +85,12 @@ fn pill_names(pill: Pill, value_text: Option<&str>) -> (String, String) {
     (name, label)
 }
 
-fn value_view(
-    values: &ValueFilters,
-    pill: Pill,
-    option: &ValueOption,
-    count: Option<usize>,
-) -> ValueView {
+fn value_view(values: &ValueFilters, pill: Pill, option: &ValueOption) -> ValueView {
     ValueView {
         token: option.key.token(),
         text: option.text.clone(),
         ticked: values.is_ticked(pill, &option.key),
-        count,
-        label: count.map_or_else(
-            || option.text.clone(),
-            |count| copy::value_label(&option.text, count),
-        ),
+        label: option.text.clone(),
         group: option.group,
         tag: matches!(option.mark, Mark::Done).then(|| copy::DONE_TAG.to_owned()),
         category: match option.mark {
@@ -307,86 +128,6 @@ fn ready_list(
     }
 }
 
-fn pill_view(
-    pill: Pill,
-    filters: &Filters,
-    rows: &[&IssueRow],
-    epics: &HashMap<String, String>,
-    enabled: bool,
-    counted: bool,
-) -> PillView {
-    let values = &filters.values;
-    let ticks = values.count(pill);
-    let open = enabled && values.open == Some(pill);
-    let listed = if open || ticks == 1 {
-        options(rows.iter().copied(), epics, values, pill)
-    } else {
-        Vec::new()
-    };
-    let value_text = match ticks {
-        0 => None,
-        1 => Some(
-            listed
-                .iter()
-                .find(|option| values.is_ticked(pill, &option.key))
-                .map(|option| option.short.clone())
-                .unwrap_or_default(),
-        ),
-        count => Some(copy::pill_count(pill, count, values.label_mode())),
-    };
-    let (name, label) = pill_names(pill, value_text.as_deref());
-    let list = open.then(|| {
-        let tally = counts(rows.iter().copied(), epics, filters, pill);
-        let visible = shown(&listed, &values.search);
-        let trimmed = values.search.trim();
-        let views = visible
-            .iter()
-            .map(|option| {
-                let count = counted.then(|| tally.get(&option.key.token()).copied().unwrap_or(0));
-                value_view(values, pill, option, count)
-            })
-            .collect();
-        PillList {
-            empty: listed
-                .is_empty()
-                .then(|| copy::pill_empty(pill).to_string()),
-            nothing: (!listed.is_empty() && visible.is_empty())
-                .then(|| copy::nothing_matches(trimmed)),
-            ..ready_list(pill, values, ticks, views)
-        }
-    });
-    PillView {
-        pill,
-        name,
-        value_text,
-        label,
-        applied: ticks > 0,
-        open,
-        enabled,
-        list,
-    }
-}
-
-pub(super) fn pills_over(
-    rows: &[&IssueRow],
-    epics: &HashMap<String, String>,
-    filters: &Filters,
-    counted: bool,
-) -> Vec<PillView> {
-    Pill::ALL
-        .iter()
-        .map(|&pill| pill_view(pill, filters, rows, epics, true, counted))
-        .collect()
-}
-
-pub(super) fn idle_pills(filters: &Filters) -> Vec<PillView> {
-    let epics = HashMap::new();
-    Pill::ALL
-        .iter()
-        .map(|&pill| pill_view(pill, filters, &[], &epics, false, true))
-        .collect()
-}
-
 impl AppModel {
     fn open_scope(&self) -> Option<FilterScope> {
         self.filter_scope()
@@ -395,42 +136,19 @@ impl AppModel {
     }
 
     fn assignee_owns(&self, scope: FilterScope) -> bool {
-        scope == FilterScope::Issues && self.filters_of(scope).values.open == Some(Pill::Assignee)
-    }
-
-    fn pill_source(&self, scope: FilterScope) -> Option<PillSource<'_>> {
-        match scope {
-            FilterScope::Board => Some((self.loaded_rows()?, self.board_epics())),
-            FilterScope::Issues => None,
-        }
+        self.filters_of(scope).values.open == Some(Pill::Assignee)
     }
 
     fn listed_options(&self, scope: FilterScope, pill: Pill) -> Vec<ValueOption> {
-        if scope == FilterScope::Issues {
-            return self.issue_options(pill);
-        }
-        let Some((rows, epics)) = self.pill_source(scope) else {
-            return Vec::new();
-        };
-        options(
-            rows.iter().map(Cow::as_ref),
-            &epics,
-            &self.filters_of(scope).values,
-            pill,
-        )
-    }
-
-    fn issue_options(&self, pill: Pill) -> Vec<ValueOption> {
         let names = HashMap::new();
         self.values
-            .offered(pill, self.filters.values.ticked(pill))
+            .offered(pill, self.filters_of(scope).values.ticked(pill))
             .into_iter()
             .map(|offered| {
-                let (text, short) = caption(pill, &offered.key, &names);
+                let (text, _) = caption(pill, &offered.key, &names);
                 ValueOption {
                     key: offered.key,
                     text,
-                    short,
                     group: None,
                     mark: offered.mark,
                 }
@@ -456,11 +174,8 @@ impl AppModel {
         if self.assignee_owns(scope) {
             return;
         }
-        let remembered = self.remembered_epic_groups(scope);
-        let values = &mut self.filters_mut(scope).values;
-        values.epic_groups.extend(remembered);
-        if values.open.is_none() {
-            values.highlight = None;
+        if self.filters_of(scope).values.open.is_none() {
+            self.filters_mut(scope).values.highlight = None;
             return;
         }
         let tokens = self.shown_tokens(scope);
@@ -468,47 +183,11 @@ impl AppModel {
         values.highlight = highlight::settle(&tokens, values.highlight.as_deref());
     }
 
-    fn remembered_epic_groups(&self, scope: FilterScope) -> Vec<(String, EpicGroup)> {
-        let ticked: Vec<&str> = self
-            .filters_of(scope)
-            .values
-            .ticked(Pill::Epic)
-            .iter()
-            .filter_map(|key| match key {
-                ValueKey::Epic { key, .. } => Some(key.as_str()),
-                _ => None,
-            })
-            .collect();
-        if ticked.is_empty() {
-            return Vec::new();
-        }
-        let read = |rows: &mut dyn Iterator<Item = &IssueRow>| {
-            let mut found: HashMap<String, EpicGroup> = HashMap::new();
-            for row in rows {
-                if let Some(parent) = &row.fields.parent
-                    && ticked.contains(&parent.key.as_str())
-                    && let Some(group) = EpicGroup::read(parent)
-                {
-                    found.insert(parent.key.clone(), group);
-                }
-            }
-            found
-        };
-        match scope {
-            FilterScope::Board => self.loaded_rows().map_or_else(Vec::new, |rows| {
-                read(&mut rows.iter().map(Cow::as_ref))
-                    .into_iter()
-                    .collect()
-            }),
-            FilterScope::Issues => Vec::new(),
-        }
-    }
-
     pub(super) fn toggle_pill(&mut self, pill: Pill) -> Vec<Cmd> {
         let Some(scope) = self.filter_scope() else {
             return Vec::new();
         };
-        if scope == FilterScope::Issues && pill == Pill::Assignee {
+        if pill == Pill::Assignee {
             return Vec::new();
         }
         let values = &mut self.filters_mut(scope).values;
@@ -517,11 +196,8 @@ impl AppModel {
             return Vec::new();
         }
         values.open_list(pill);
-        if scope != FilterScope::Issues {
-            return Vec::new();
-        }
-        self.filters.types_open = false;
-        let Some(project) = self.issues_project() else {
+        self.filters_mut(scope).types_open = false;
+        let Some(project) = self.scope_project(scope) else {
             return Vec::new();
         };
         let unread = self.values.list(pill).is_some_and(ReadList::needs_read);
@@ -535,7 +211,7 @@ impl AppModel {
         let Some(scope) = self.filter_scope() else {
             return Vec::new();
         };
-        if scope == FilterScope::Issues && pill == Pill::Assignee {
+        if pill == Pill::Assignee {
             return Vec::new();
         }
         let found = self
@@ -563,19 +239,16 @@ impl AppModel {
         let before = self.filters_of(scope).values.selection();
         edit(&mut self.filters_mut(scope).values);
         let changed = self.filters_of(scope).values.selection() != before;
-        self.sent_after_edit(scope, changed, send)
+        self.sent_after_edit(changed, send)
     }
 
-    fn sent_after_edit(&mut self, scope: FilterScope, changed: bool, send: Send) -> Vec<Cmd> {
-        if scope != FilterScope::Issues || !changed {
+    fn sent_after_edit(&mut self, changed: bool, send: Send) -> Vec<Cmd> {
+        if !changed {
             return Vec::new();
         }
-        let Some(project) = self.main_issues_project() else {
-            return Vec::new();
-        };
         match send {
-            Send::Pause => self.start_pause(&project),
-            Send::Now => self.send_now(&project),
+            Send::Pause => self.start_filter_pause(),
+            Send::Now => self.send_filter_now(),
         }
     }
 
@@ -635,12 +308,12 @@ impl AppModel {
         let values = &self.filters_of(scope).values;
         let changed = values.label_mode() != mode && values.count(Pill::Label) > 0;
         self.filters_mut(scope).values.set_mode(mode);
-        self.sent_after_edit(scope, changed, Send::Pause)
+        self.sent_after_edit(changed, Send::Pause)
     }
 
     pub(super) fn clear_pill(&mut self, pill: Pill) -> Vec<Cmd> {
         match self.filter_scope() {
-            Some(FilterScope::Issues) if pill == Pill::Assignee => Vec::new(),
+            Some(_) if pill == Pill::Assignee => Vec::new(),
             Some(scope) => self.edit_values(scope, Send::Pause, |values| values.clear_pill(pill)),
             None => Vec::new(),
         }
@@ -648,7 +321,7 @@ impl AppModel {
 
     pub(super) fn remove_pill(&mut self, pill: Pill) -> Vec<Cmd> {
         match self.filter_scope() {
-            Some(FilterScope::Issues) if pill == Pill::Assignee => Vec::new(),
+            Some(_) if pill == Pill::Assignee => Vec::new(),
             Some(scope) => self.edit_values(scope, Send::Now, |values| {
                 values.clear_pill(pill);
                 values.close_list();
@@ -664,15 +337,15 @@ impl AppModel {
         }
     }
 
-    pub(super) fn issue_pills(&self, enabled: bool) -> Vec<PillView> {
+    pub(super) fn value_pills(&self, scope: FilterScope, enabled: bool) -> Vec<PillView> {
         ISSUE_PILLS
             .iter()
-            .map(|&pill| self.issue_pill_view(pill, enabled))
+            .map(|&pill| self.value_pill_view(scope, pill, enabled))
             .collect()
     }
 
-    fn issue_pill_view(&self, pill: Pill, enabled: bool) -> PillView {
-        let values = &self.filters.values;
+    fn value_pill_view(&self, scope: FilterScope, pill: Pill, enabled: bool) -> PillView {
+        let values = &self.filters_of(scope).values;
         let ticks = values.count(pill);
         let open = enabled && values.open == Some(pill);
         let names = HashMap::new();
@@ -693,13 +366,13 @@ impl AppModel {
             applied: ticks > 0,
             open,
             enabled,
-            list: open.then(|| self.issue_pill_list(pill, ticks)),
+            list: open.then(|| self.value_pill_list(scope, pill, ticks)),
         }
     }
 
-    fn issue_pill_list(&self, pill: Pill, ticks: usize) -> PillList {
-        let values = &self.filters.values;
-        let project = self.issues_project().unwrap_or_default();
+    fn value_pill_list(&self, scope: FilterScope, pill: Pill, ticks: usize) -> PillList {
+        let values = &self.filters_of(scope).values;
+        let project = self.scope_project(scope).unwrap_or_default();
         let project_name = self.project_name(&project);
         let site = self
             .session
@@ -717,12 +390,12 @@ impl AppModel {
             },
         };
         let ready = matches!(read, PillRead::Ready);
-        let listed = self.issue_options(pill);
+        let listed = self.listed_options(scope, pill);
         let visible = shown(&listed, &values.search);
         let trimmed = values.search.trim();
         let views = visible
             .iter()
-            .map(|option| value_view(values, pill, option, None))
+            .map(|option| value_view(values, pill, option))
             .collect();
         PillList {
             read,

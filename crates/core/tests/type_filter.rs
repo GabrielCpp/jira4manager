@@ -16,6 +16,7 @@ const MIXED: &str = "CASE";
 
 fn option_names(harness: &j4m_core::test_support::CoreHarness) -> Vec<String> {
     toolbar_view(harness)
+        .filters
         .types
         .options
         .into_iter()
@@ -53,6 +54,7 @@ fn two_ticks_inside_the_pause_send_one_search_naming_both_types() {
     let jql = &sent[before].detail;
     assert_eq!(jql.matches("issuetype in (").count(), 1, "{jql}");
     let ids: Vec<String> = toolbar_view(&harness)
+        .filters
         .types
         .options
         .into_iter()
@@ -77,7 +79,7 @@ fn the_answer_narrows_the_rows_to_the_ticked_types_and_clearing_brings_every_iss
     after_pause(&harness);
     answered(&harness);
 
-    assert!(toolbar_view(&harness).types.ticked);
+    assert!(toolbar_view(&harness).filters.types.ticked);
     assert!(types_of(&harness).iter().all(|kind| *kind == first));
     assert!(row_keys(&harness).len() <= everything.len());
 
@@ -85,7 +87,7 @@ fn the_answer_narrows_the_rows_to_the_ticked_types_and_clearing_brings_every_iss
     after_pause(&harness);
     answered(&harness);
 
-    assert!(!toolbar_view(&harness).types.ticked);
+    assert!(!toolbar_view(&harness).filters.types.ticked);
     assert_eq!(row_keys(&harness), everything);
 }
 

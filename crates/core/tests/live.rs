@@ -642,6 +642,7 @@ fn the_sandbox_lists_the_kanban_board() {
         .collect();
     assert_ne!(status_ids, Vec::<String>::new());
     let query = jira_api::BoardIssueQuery {
+        clauses: Vec::new(),
         list: jira_api::CardList::Board {
             board_id: board.id,
             sub_query: configuration.sub_query,
@@ -746,6 +747,7 @@ fn the_sandbox_reads_the_kanban_backlog() {
         .find(|column| column.name == "Backlog")
         .map(|column| column.status_ids.clone());
     let query = SectionQuery {
+        clauses: Vec::new(),
         list: SectionList::Kanban(board.id),
         project_key: project.clone(),
     };

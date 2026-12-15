@@ -629,12 +629,12 @@ fn the_issues_view_returns_with_its_filters_after_a_visit_to_epics() {
     assert!(main_view(&harness).issues.is_none());
     show(&harness, ViewKind::Issues);
 
-    assert!(toolbar_view(&harness).types.ticked);
+    assert!(toolbar_view(&harness).filters.types.ticked);
     assert_eq!(row_keys(&harness), filtered);
     assert!(main_view(&harness).epics.is_none());
     assert_eq!(issues_view(&harness).project_key, "CASE");
     select_project(&harness, "OPS");
-    assert!(!toolbar_view(&harness).types.ticked);
+    assert!(!toolbar_view(&harness).filters.types.ticked);
 }
 
 #[test]

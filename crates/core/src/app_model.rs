@@ -93,7 +93,8 @@ pub enum EpicsOpened {
 pub enum PageQuery {
     Issues(ListQuery),
     Rows(IssueQuery),
-    Board(BoardQuery),
+    Candidates(Box<crate::state::filtered::Filtered<IssueQuery>>),
+    Board(Box<BoardQuery>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1145,6 +1146,7 @@ impl AppModel {
         let mut cmds = self.apply(msg);
         cmds.extend(self.start_pending_lookup());
         self.settle_board_filters();
+        self.settle_tab_run();
         self.retain_highlight();
         self.drop_hidden_epic_selection(epic_in_sight.as_deref());
         self.close_unoffered_sprint_picker();
@@ -1732,7 +1734,10 @@ impl AppModel {
             | Intent::HighlightCandidate { .. }
             | Intent::ChooseAttachHighlight
             | Intent::ChooseAttachRow { .. }
-            | Intent::CloseAttachPicker) => self.attach_intent(intent),
+            | Intent::CloseAttachPicker
+            | Intent::SetCandidateText { .. }
+            | Intent::ClearCandidateText
+            | Intent::TryCandidatesAgain) => self.attach_intent(intent),
             Intent::RemoveChild { key, keyboard } => self.remove_child(&key, keyboard),
             Intent::OpenRowEpic { row, epic } => self.open_row_epic(&row, &epic),
             Intent::OpenPaneEpic { epic } => self.open_pane_epic(&epic),
@@ -1743,7 +1748,6 @@ impl AppModel {
             Intent::RetryProjects => self.retry_projects(),
             Intent::RetryIssues => self.retry_issues(),
             Intent::ToggleShowDone => self.toggle_show_done(),
-            Intent::ChooseType { id } => self.choose_type(id.as_deref()),
             Intent::SetFilterText { text } => self.set_filter_text(&text),
             Intent::ClearFilters => self.clear_filters(),
             intent @ (Intent::LoadMore { .. }
@@ -2618,12 +2622,14 @@ impl AppModel {
 }
 
 mod attach;
+mod attach_search;
 mod backlog;
 mod backlog_move;
 mod board;
 mod board_filters;
 mod board_lists;
 mod board_move;
+mod board_search;
 mod card_move;
 mod comment;
 mod content_edit;

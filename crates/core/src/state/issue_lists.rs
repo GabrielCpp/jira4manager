@@ -3,22 +3,14 @@ use std::collections::HashMap;
 use jira_api::{IssueRow, JiraError, Status};
 
 use crate::jql::ListQuery;
+use crate::state::filter_run::FilterRun;
+pub use crate::state::filter_run::FilterState;
 use crate::state::groups::{Category, ListKind};
 use crate::state::issue_filter::IssueFilter;
 use crate::state::issue_list::{IssueList, PriorityOrder, RowPatch};
 use crate::state::kept_list::Paged;
 use crate::state::paged_list::{Ask, Departure, PageAnswer, PagedList, Phase};
-use crate::state::refused_filter::{LineSource, RefusedLine};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FilterState {
-    #[default]
-    Idle,
-    Waiting {
-        dimmed: bool,
-    },
-    Filtering,
-}
+use crate::state::refused_filter::LineSource;
 
 pub use crate::state::kept_list::{KeptList, Taken};
 
@@ -75,12 +67,9 @@ impl Parked {
 pub struct IssueLists {
     held: [Option<KeptList>; 2],
     done_visible: bool,
-    state: FilterState,
-    answered: IssueFilter,
-    pending_ticks: IssueFilter,
     priorities: Vec<String>,
     parked: HashMap<String, Parked>,
-    pub refused: RefusedLine,
+    pub run: FilterRun,
 }
 
 fn tagged(kind: ListKind, asks: Vec<Ask>) -> Asks {
@@ -90,25 +79,22 @@ fn tagged(kind: ListKind, asks: Vec<Ask>) -> Asks {
 impl IssueLists {
     #[must_use]
     pub fn state(&self) -> FilterState {
-        self.state
+        self.run.state()
     }
 
     #[must_use]
     pub fn idle(&self) -> bool {
-        self.state == FilterState::Idle
+        self.run.idle()
     }
 
     #[must_use]
     pub fn dimmed(&self) -> bool {
-        matches!(
-            self.state,
-            FilterState::Waiting { dimmed: true } | FilterState::Filtering
-        )
+        self.run.dimmed()
     }
 
     #[must_use]
     pub fn answered(&self) -> &IssueFilter {
-        &self.answered
+        self.run.answered()
     }
 
     #[must_use]
@@ -209,8 +195,7 @@ impl IssueLists {
     }
 
     pub fn settle_answer(&mut self, answered: &IssueFilter) {
-        self.answered.clone_from(answered);
-        self.pending_ticks.clone_from(answered);
+        self.run.settle(answered);
     }
 
     pub fn discard_hidden_done(&mut self) {
@@ -220,8 +205,7 @@ impl IssueLists {
     }
 
     pub fn tick(&mut self) -> Vec<ListKind> {
-        let dimmed = self.dimmed();
-        self.state = FilterState::Waiting { dimmed };
+        self.run.tick();
         self.drop_restarts()
     }
 
@@ -238,24 +222,21 @@ impl IssueLists {
     }
 
     pub fn begin_filtering(&mut self) -> Vec<ListKind> {
-        self.state = FilterState::Filtering;
+        self.run.filtering_now();
         self.drop_restarts()
     }
 
     pub fn send(&mut self, queries: Queries, ticked: &IssueFilter, next: Next) -> Asks {
-        self.state = FilterState::Filtering;
-        self.restart_all(queries, ticked, next)
+        self.run.send(ticked);
+        self.restart_all(queries, next)
     }
 
     pub fn refresh(&mut self, queries: Queries, ticked: &IssueFilter, next: Next) -> Asks {
-        if !self.idle() || self.refused.message().is_some() {
-            self.state = FilterState::Filtering;
-        }
-        self.restart_all(queries, ticked, next)
+        self.run.refresh(ticked);
+        self.restart_all(queries, next)
     }
 
-    fn restart_all(&mut self, queries: Queries, ticked: &IssueFilter, next: Next) -> Asks {
-        self.pending_ticks = ticked.clone();
+    fn restart_all(&mut self, queries: Queries, next: Next) -> Asks {
         let mut asks = Vec::new();
         for (kind, query) in queries {
             let generation = next();
@@ -302,7 +283,7 @@ impl IssueLists {
         } else {
             asks.extend(tagged(kind, self.start(kind, answered, generation)));
         }
-        if self.state == FilterState::Filtering {
+        if self.run.filtering() {
             let generation = next();
             if let Some(kept) = self.kept_mut(kind) {
                 let (restart, first) = PagedList::start(current, generation);
@@ -330,7 +311,7 @@ impl IssueLists {
             stop,
             outcome: Outcome::Paged,
         };
-        if self.state == FilterState::Filtering && was_pending && self.first_pages_in() {
+        if self.run.filtering() && was_pending && self.first_pages_in() {
             self.land_all();
             routed.outcome = Outcome::Landed;
         }
@@ -338,22 +319,18 @@ impl IssueLists {
     }
 
     fn first_pages_in(&self) -> bool {
-        self.held.iter().flatten().all(|kept| match &kept.restart {
-            Some(restart) => restart.first_landed,
-            None => !kept.shown.awaits_first_page(),
-        })
+        self.held.iter().flatten().all(KeptList::first_page_settled)
     }
 
     fn land_all(&mut self) {
         for kept in self.held.iter_mut().flatten() {
             kept.land();
         }
-        self.answered.clone_from(&self.pending_ticks);
-        self.state = FilterState::Idle;
+        self.run.landed();
     }
 
     pub fn leave(&mut self) -> Vec<ListKind> {
-        self.state = FilterState::Idle;
+        self.run.stop();
         let mut stopped = Vec::new();
         for kind in ListKind::ALL {
             let Some(kept) = self.kept_mut(kind) else {
@@ -376,7 +353,7 @@ impl IssueLists {
         next: &mut dyn FnMut() -> u64,
     ) -> Option<Routed> {
         let error = answer.as_ref().err().cloned();
-        let grouped = self.state == FilterState::Filtering;
+        let grouped = self.run.filtering();
         let kept = self.kept_mut(kind)?;
         match kept.page(generation, token, answer)? {
             Paged::RestartFailed { line } => {
@@ -425,7 +402,7 @@ impl IssueLists {
             asks.extend(tagged(kind, resumed));
         }
         if grouped || !self.restarting() {
-            self.state = FilterState::Idle;
+            self.run.stop();
         }
         let outcome = match (grouped, error) {
             (true, Some(error)) => Outcome::Refused(error),
@@ -456,7 +433,7 @@ impl IssueLists {
         if let Some(kept) = self.kept_mut(kind) {
             kept.land();
         }
-        self.answered.clone_from(&self.pending_ticks);
+        self.run.answer();
         Routed {
             asks,
             stop: Vec::new(),
@@ -465,7 +442,7 @@ impl IssueLists {
     }
 
     pub fn send_again(&mut self, queries: Queries, ticked: &IssueFilter, next: Next) -> Asks {
-        if !self.idle() || self.refused.source() != Some(LineSource::Filters) {
+        if !self.idle() || self.run.refused.source() != Some(LineSource::Filters) {
             return Vec::new();
         }
         self.send(queries, ticked, next)
@@ -1005,7 +982,10 @@ mod tests {
     #[test]
     fn a_refresh_while_refused_goes_to_filtering_at_once() {
         let mut lists = open_with_rows(5, None);
-        lists.refused.raise(LineSource::Filters, "no".to_owned());
+        lists
+            .run
+            .refused
+            .raise(LineSource::Filters, "no".to_owned());
 
         lists.refresh(
             vec![(ListKind::Open, query(ListKind::Open))],
@@ -1131,7 +1111,10 @@ mod tests {
             Vec::new()
         );
 
-        lists.refused.raise(LineSource::Filters, "no".to_owned());
+        lists
+            .run
+            .refused
+            .raise(LineSource::Filters, "no".to_owned());
         assert_eq!(
             lists
                 .send_again(queries(), &IssueFilter::default(), &mut counter())

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use jira_api::{IssueRow, JiraError};
 
-use super::board_filters::{LoadedTab, is_epic_parent, matching};
+use super::board_filters::LoadedTab;
 use super::issue_list::assignee_of;
 use super::list_end::{added_among, board_end};
 use super::{AppModel, Cmd, Msg, Place};
@@ -16,6 +16,7 @@ use crate::state::board::{
     BoardAnswer, BoardCards, BoardKind, BoardLine, BoardLoad, BoardMemory, BoardRead, BoardResult,
     BoardState, Configured, Placed, ShownSprint, chosen, landing,
 };
+use crate::state::filter::EPIC_LEVEL;
 use crate::state::highlight;
 use crate::state::issue_list::RowPatch;
 use crate::state::kept_list::Extent;
@@ -114,6 +115,7 @@ impl AppModel {
     }
 
     pub(super) fn leave_board(&mut self) -> Vec<Cmd> {
+        self.leave_board_filter();
         let cmds = self.stop_shown_board_lists();
         self.board = None;
         cmds
@@ -150,7 +152,7 @@ impl AppModel {
         let mut cmds =
             vec![self.load_board_cmd(project.clone(), generation, BoardRead::Full { choice })];
         if let Some(line) = shown {
-            cmds.extend(self.restart_tab_lists(&project, line.id, Some(BoardTab::Board)));
+            cmds.extend(self.read_open_tab(&project, line.id, BoardTab::Board));
         }
         cmds
     }
@@ -203,7 +205,10 @@ impl AppModel {
 
     pub(super) fn restart_other_tab(&mut self, tab: BoardTab) -> Vec<Cmd> {
         match self.shown_board_ids() {
-            Some((project, board)) => self.restart_tab_lists(&project, board, Some(tab)),
+            Some((project, board)) => {
+                let lists = self.tab_lists(&project, board, tab);
+                self.restart_lists(&project, board, &lists)
+            }
             None => Vec::new(),
         }
     }
@@ -308,7 +313,7 @@ impl AppModel {
         let board = line.id;
         let mut cmds =
             vec![self.load_board_cmd(project.clone(), generation, BoardRead::Board(line))];
-        cmds.extend(self.restart_tab_lists(&project, board, Some(BoardTab::Board)));
+        cmds.extend(self.read_open_tab(&project, board, BoardTab::Board));
         cmds
     }
 
@@ -525,7 +530,11 @@ impl AppModel {
                         }
                     }
                     BoardAnswer::Cards(head, query) => {
-                        cmds.extend(self.start_board_cards(&project, head, query));
+                        cmds.extend(self.start_board_cards(
+                            &project,
+                            head,
+                            query.map(|query| *query),
+                        ));
                     }
                 }
                 cmds.extend(self.persist_choice(&project));
@@ -769,8 +778,7 @@ impl AppModel {
     }
 
     fn columns_view(&self, held: &BoardCards) -> BoardContent {
-        let filters = &self.board_filters.filters;
-        let active = filters.active();
+        let filtered = !held.kept.shown.query.filter().is_empty();
         let moves = self.moves_on(held.head.line.id);
         let drawn_columns = held.columns_moving(&moves);
         let loaded: usize = drawn_columns.iter().map(|(_, rows)| rows.len()).sum();
@@ -781,37 +789,26 @@ impl AppModel {
             .count();
         let extent = held.kept.extent(loaded);
         let quiet = held.kept.in_flight();
-        let mut matched = 0;
         let movable = held.head.line.kind != BoardKind::Scrum && held.head.sprint.is_none();
-        let mut columns: Vec<ColumnView> = drawn_columns
+        let columns: Vec<ColumnView> = drawn_columns
             .into_iter()
-            .map(|(column, rows)| {
-                let drawn = matching(filters, rows.iter().copied());
-                matched += drawn.len();
-                ColumnView {
-                    name: column.name.clone(),
-                    count: copy::column_tally(active.then_some(drawn.len()), rows.len(), extent),
-                    count_quiet: quiet,
-                    cards: drawn.into_iter().map(|row| self.card_view(row)).collect(),
-                    drop_line: (movable && rows.is_empty())
-                        .then(|| copy::DROP_ISSUES_HERE.to_owned()),
-                }
+            .map(|(column, rows)| ColumnView {
+                name: column.name.clone(),
+                count: copy::column_tally(rows.len(), extent),
+                count_quiet: quiet,
+                drop_line: (movable && rows.is_empty() && loaded > 0 && !filtered)
+                    .then(|| copy::DROP_ISSUES_HERE.to_owned()),
+                cards: rows.into_iter().map(|row| self.card_view(row)).collect(),
             })
             .collect();
-        if matched == 0 {
-            for column in &mut columns {
-                column.drop_line = None;
-            }
-        }
         let whole = extent == Extent::Whole;
-        let empty = (loaded == 0 && whole).then(|| {
+        let empty = (loaded == 0 && whole && !filtered).then(|| {
             held.head.sprint.as_ref().map_or_else(
                 || copy::BOARD_EMPTY.to_owned(),
                 |sprint| copy::sprint_empty(&sprint.name),
             )
         });
-        let no_match =
-            (active && loaded > 0 && matched == 0).then(|| copy::BOARD_NO_MATCH.to_owned());
+        let no_match = (loaded == 0 && whole && filtered).then(|| copy::NO_MATCH.to_owned());
         let drawn: Vec<&str> = columns
             .iter()
             .flat_map(|column| column.cards.iter().map(|card| card.key.as_str()))
@@ -827,6 +824,7 @@ impl AppModel {
                 ListPlace::Board,
                 (loaded, joined),
                 &held.kept,
+                self.board_dimmed(),
             ),
             added,
         }
@@ -904,6 +902,15 @@ impl Replayed for BacklogResult {
     fn place(&mut self, placed: &Placed) {
         BacklogResult::place(self, &placed.key, placed.to, placed.row.as_ref());
     }
+}
+
+fn is_epic_parent(parent: &jira_api::ParentRef) -> bool {
+    let level = parent
+        .fields
+        .as_ref()
+        .and_then(|fields| fields.issuetype.as_ref())
+        .and_then(|kind| kind.hierarchy_level);
+    level == Some(EPIC_LEVEL)
 }
 
 fn indicator_of(state: &BoardState) -> Indicator {

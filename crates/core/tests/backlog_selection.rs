@@ -30,7 +30,7 @@ use support::property::{done, named, open_field, pick, saving, text as field_tex
 use support::{
     assert_toast_clears_after, assert_toast_clears_at_four_seconds, captured_log, message_text,
     open_row, pane_view, rate_limited, refresh_done, refresh_over_a_held_backlog_page,
-    select_project, settle_refresh, signed_out_quietly, type_id,
+    select_project, settle_refresh, signed_out_quietly, tick_bar_type,
 };
 
 const SPRINT: &str = "Sprint";
@@ -228,10 +228,9 @@ fn every_event_that_drops_the_anchor_makes_the_next_range_take_one_row() {
                 done(&harness, SPRINT);
             }
             Reset::Filter => {
-                harness.send(Intent::SetFilterText {
-                    text: "rollout".to_owned(),
-                });
+                support::filter_by_text(&harness, "rollout");
                 harness.send(Intent::ClearFilters);
+                harness.settle();
             }
             Reset::Refresh => {
                 forget_issue(&fake, &anchor);
@@ -568,14 +567,12 @@ fn filtered_headers_change_both_numbers_and_come_back_on_a_refusal() {
     for refused in [false, true] {
         let (fake, mix, harness) = opened();
         let filters = backlog_view(&harness).bar.unwrap().filters;
-        harness.send(Intent::ChooseType {
-            id: type_id(filters, "Task"),
-        });
+        tick_bar_type(&harness, &filters, "Task");
         let read = |harness: &CoreHarness| {
             ["Sprint 14", "Sprint 15", "Backlog"]
                 .map(|name| drawn_section(harness, name).count_text)
         };
-        let before = ["2 of 5 issues", "0 of 2 issues", "1 of 1 issue"].map(str::to_owned);
+        let before = ["2 issues", "0 issues", "1 issue"].map(str::to_owned);
         assert_eq!(read(&harness), before);
         let moving = picked(&mix, &[2, 6]);
         select_all(&harness, &moving.iter().collect::<Vec<_>>());
@@ -588,13 +585,13 @@ fn filtered_headers_change_both_numbers_and_come_back_on_a_refusal() {
 
         assert_eq!(
             read(&harness),
-            ["1 of 4 issues", "2 of 4 issues", "0 issues"].map(str::to_owned)
+            ["1 issue", "2 issues", "0 issues"].map(str::to_owned)
         );
         assert_eq!(tally(&harness, "Sprint 14").0, "0 0 1");
         assert_eq!(tally(&harness, "Sprint 15").0, "2 0 0");
         assert_eq!(
-            drawn_section(&harness, "Backlog").empty.as_deref(),
-            Some(copy::BACKLOG_EMPTY)
+            drawn_section(&harness, "Backlog").no_match.as_deref(),
+            Some(copy::SECTION_NO_MATCH)
         );
         held.release();
         answered(&harness);
@@ -1050,11 +1047,10 @@ fn a_pane_pick_and_a_filter_drop_an_issue_from_the_selection_for_good() {
     assert_eq!(ticked(&harness), picked(&mix, &[0]));
 
     toggle(&harness, &mix.keys[2]);
-    harness.send(Intent::SetFilterText {
-        text: "rollout".to_owned(),
-    });
+    support::filter_by_text(&harness, "rollout");
     assert_eq!(bar(&harness).as_deref(), Some("1 selected"));
     harness.send(Intent::ClearFilters);
+    harness.settle();
 
     assert_eq!(ticked(&harness), picked(&mix, &[2]));
 }

@@ -272,7 +272,7 @@ pub enum BoardResult {
 pub enum BoardAnswer {
     NoBoard,
     NoSprint(BoardLine),
-    Cards(BoardHead, Option<BoardQuery>),
+    Cards(BoardHead, Option<Box<BoardQuery>>),
 }
 
 impl BoardResult {
@@ -654,6 +654,7 @@ mod tests {
         let columns = visible_columns(columns);
         let query = BoardQuery::Cards {
             query: BoardIssueQuery {
+                clauses: Vec::new(),
                 list: CardList::Board {
                     board_id: line.id,
                     sub_query: None,
@@ -664,6 +665,7 @@ mod tests {
                     .collect(),
             },
             kind: line.kind,
+            filter: crate::state::issue_filter::IssueFilter::default(),
         };
         let (mut kept, _) = KeptList::started_with(query, 1, Reach::Rows(1000));
         let _ = kept.page(1, None, Ok((rows, None)));
@@ -1135,9 +1137,11 @@ mod tests {
     fn backlog_section(whole: bool) -> Section {
         let query = BoardQuery::Section {
             query: SectionQuery {
+                clauses: Vec::new(),
                 list: SectionList::Backlog(1),
                 project_key: "A".to_owned(),
             },
+            filter: crate::state::issue_filter::IssueFilter::default(),
         };
         let reach = Reach::Rows(1);
         let (mut kept, _) = KeptList::started_with(query, 1, reach);

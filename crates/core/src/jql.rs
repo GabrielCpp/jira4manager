@@ -2,7 +2,7 @@ use jira_api::IssueRow;
 
 use crate::state::filter::is_standard;
 use crate::state::groups::ListKind;
-use crate::state::issue_filter::IssueFilter;
+use crate::state::issue_filter::{IssueFilter, admits_picks_and_text, filter_clauses, keyless};
 use crate::state::search_text::SearchText;
 use crate::state::value_filters::{LabelMode, Pill};
 pub use crate::state::value_filters::{Picks, ValueFilters, ValueKey};
@@ -51,21 +51,19 @@ impl ListQuery {
             ListKind::Done => DONE_RECENT,
         };
         let mut clauses = vec![format!("project = {}", self.project), category.to_owned()];
-        if !self.type_ids.is_empty() {
-            clauses.push(format!("issuetype in ({})", self.type_ids.join(", ")));
-        }
-        clauses.extend(value_clauses(&self.picks));
-        clauses.extend(self.text.as_ref().map(SearchText::clause));
+        clauses.extend(filter_clauses(
+            &self.type_ids,
+            &self.picks,
+            self.text.as_ref(),
+        ));
         format!("{} {ORDER}", clauses.join(" AND "))
     }
 
     #[must_use]
     pub fn without_key(&self) -> Option<Self> {
-        let text = self.text.as_ref().filter(|text| text.key().is_some())?;
-        Some(Self {
-            text: Some(text.without_key()),
-            ..self.clone()
-        })
+        let mut query = self.clone();
+        query.text = Some(keyless(self.text.as_ref())?);
+        Some(query)
     }
 
     #[must_use]
@@ -76,13 +74,7 @@ impl ListQuery {
         } else {
             kind.is_some_and(|kind| self.type_ids.contains(&kind.id))
         };
-        typed
-            && self.picks.passes(row)
-            && (!judge_text
-                || self
-                    .text
-                    .as_ref()
-                    .is_none_or(|text| text.matches(&row.key, &row.fields.summary)))
+        typed && admits_picks_and_text(&self.picks, self.text.as_ref(), row, judge_text)
     }
 }
 
@@ -94,7 +86,15 @@ pub fn issues_echo(
     filter: &IssueFilter,
 ) -> String {
     let mut clauses = vec![format!("project = {project}")];
-    clauses.push(match type_names {
+    clauses.push(type_clause(type_names));
+    clauses.extend(value_clauses(&filter.picks));
+    clauses.extend(filter.text.as_ref().map(SearchText::clause));
+    clauses.push(if show_done { DONE_ON } else { DONE_OFF }.to_string());
+    format!("{} {ORDER}", clauses.join(" AND "))
+}
+
+fn type_clause(type_names: &[&str]) -> String {
+    match type_names {
         [] => "issuetype in standardIssueTypes()".to_string(),
         [name] => format!("issuetype = {}", quote(name)),
         names => format!(
@@ -105,24 +105,21 @@ pub fn issues_echo(
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-    });
-    clauses.extend(value_clauses(&filter.picks));
-    clauses.extend(filter.text.as_ref().map(SearchText::clause));
-    clauses.push(if show_done { DONE_ON } else { DONE_OFF }.to_string());
-    format!("{} {ORDER}", clauses.join(" AND "))
+    }
 }
 
 #[must_use]
 pub fn board_echo(
     project: &str,
     scope: Option<&str>,
-    type_name: Option<&str>,
-    values: &ValueFilters,
-    text: &str,
+    type_names: &[&str],
+    filter: &IssueFilter,
 ) -> String {
     let mut clauses = vec![format!("project = {project}")];
     clauses.extend(scope.map(str::to_owned));
-    clauses.extend(narrowing_clauses(type_name, &values.picks(), text));
+    clauses.push(type_clause(type_names));
+    clauses.extend(value_clauses(&filter.picks));
+    clauses.extend(filter.text.as_ref().map(SearchText::clause));
     format!("{} {BOARD_ORDER}", clauses.join(" AND "))
 }
 
@@ -145,19 +142,6 @@ pub fn status_in(names: &[&str]) -> Option<String> {
 
 fn quote(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
-fn narrowing_clauses(type_name: Option<&str>, values: &Picks, text: &str) -> Vec<String> {
-    let mut clauses = vec![match type_name {
-        None => "issuetype in standardIssueTypes()".to_string(),
-        Some(name) => format!("issuetype = {}", quote(name)),
-    }];
-    clauses.extend(value_clauses(values));
-    let trimmed = text.trim();
-    if !trimmed.is_empty() {
-        clauses.push(format!("text ~ {}", quote(trimmed)));
-    }
-    clauses
 }
 
 fn either(listed: Option<String>, empty: Option<String>) -> Option<String> {
@@ -315,24 +299,30 @@ mod tests {
     fn a_board_echo_orders_the_scope_before_the_narrowing_and_ends_by_rank() {
         let mut values = ValueFilters::default();
         values.tick_label("intake");
+        let filter = IssueFilter {
+            picks: values.picks(),
+            ..IssueFilter::default()
+        };
         let scope = "(sprint in openSprints() OR (sprint is EMPTY AND statusCategory != Done))";
 
         assert_eq!(
-            board_echo("CASE", Some(scope), Some("Bug"), &values, ""),
+            board_echo("CASE", Some(scope), &["Bug"], &filter),
             "project = CASE AND (sprint in openSprints() OR (sprint is EMPTY AND statusCategory != Done)) AND issuetype = \"Bug\" AND labels in (\"intake\") ORDER BY Rank ASC"
         );
         assert_eq!(
             board_echo(
                 "CASE1",
                 Some("status in (\"Backlog\")"),
-                None,
-                &ValueFilters::default(),
-                " say \"hi\" "
+                &[],
+                &IssueFilter {
+                    text: SearchText::read(" say \"hi\" "),
+                    ..IssueFilter::default()
+                }
             ),
-            "project = CASE1 AND status in (\"Backlog\") AND issuetype in standardIssueTypes() AND text ~ \"say \\\"hi\\\"\" ORDER BY Rank ASC"
+            "project = CASE1 AND status in (\"Backlog\") AND issuetype in standardIssueTypes() AND text ~ \"say\" AND text ~ \"\\\"hi\\\"\" ORDER BY Rank ASC"
         );
         assert_eq!(
-            board_echo("CASE1", None, Some("Bug"), &ValueFilters::default(), ""),
+            board_echo("CASE1", None, &["Bug"], &IssueFilter::default()),
             "project = CASE1 AND issuetype = \"Bug\" ORDER BY Rank ASC"
         );
     }

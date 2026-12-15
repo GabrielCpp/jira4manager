@@ -47,7 +47,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 228] = [
+const STATES: [&str; 235] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -165,6 +165,10 @@ const STATES: [&str; 228] = [
     "attach-picker-page-failed",
     "attach-picker-whole",
     "attach-picker-restarting",
+    "attach-picker-filtered",
+    "attach-picker-filtering",
+    "attach-picker-no-match",
+    "attach-picker-refused",
     "attach-picker-none-open",
     "attach-picker-loading",
     "attach-picker-failed",
@@ -204,8 +208,11 @@ const STATES: [&str; 228] = [
     "kanban-backlog-failed",
     "kanban-backlog-refresh-failed",
     "board-filtered",
+    "board-filtering",
+    "board-filter-refused",
     "board-no-match",
     "backlog-filtered",
+    "backlog-filter-refused",
     "backlog-section-no-match",
     "kanban-backlog-no-match",
     "board-bar-disabled",
@@ -351,7 +358,7 @@ fn issues_types(rig: &support::Rig) -> Vec<String> {
     let Screen::Main(main) = rig.handle.latest().screen else {
         panic!("expected the main screen");
     };
-    let types = main.issues.unwrap().toolbar.types;
+    let types = main.issues.unwrap().toolbar.filters.types;
     types.options.into_iter().map(|option| option.id).collect()
 }
 
@@ -367,9 +374,7 @@ fn tick_every_type(rig: &support::Rig) {
 }
 
 fn tick_every_pill(rig: &support::Rig) {
-    let id = chip_id(&rig.handle.latest(), "Bug");
-    rig.handle.send(Intent::ChooseType { id });
-    rig.quiet();
+    tick_named(rig, "Bug");
     let pills: Vec<Pill> = filter_bar(&rig.handle.latest())
         .pills
         .iter()
@@ -383,7 +388,7 @@ fn tick_every_pill(rig: &support::Rig) {
             .into_iter()
             .find(|view| view.pill == pill)
             .and_then(|view| view.list)
-            .and_then(|list| list.values.into_iter().max_by_key(|value| value.count))
+            .and_then(|list| list.values.into_iter().next())
             .map(|value| value.token);
         if let Some(token) = token {
             rig.handle.send(Intent::ToggleValue { pill, token });
@@ -417,25 +422,19 @@ fn draw(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) -> RgbaImage
     cx.capture_screenshot(window).unwrap()
 }
 
-fn chip_id(snapshot: &Snapshot, name: &str) -> Option<String> {
-    filter_bar(snapshot)
-        .types
-        .iter()
-        .find(|chip| chip.name == name)
-        .unwrap()
-        .id
-        .clone()
-}
-
 fn tick_named(rig: &support::Rig, name: &str) {
     let Screen::Main(main) = rig.handle.latest().screen else {
         panic!("expected the main screen");
     };
-    let id = main
+    let types = main
         .issues
-        .unwrap()
-        .toolbar
-        .types
+        .as_ref()
+        .map_or_else(
+            || filter_bar(&rig.handle.latest()),
+            |issues| issues.toolbar.filters.clone(),
+        )
+        .types;
+    let id = types
         .options
         .into_iter()
         .find(|option| option.name == name)
@@ -491,7 +490,7 @@ fn issue_pills(rig: &support::Rig) -> Vec<j4m_core::snapshot::PillView> {
     let Screen::Main(main) = rig.handle.latest().screen else {
         panic!("expected the main screen");
     };
-    main.issues.unwrap().toolbar.pills
+    main.issues.unwrap().toolbar.filters.pills
 }
 
 fn open_issue_pill(rig: &support::Rig, pill: Pill) {
@@ -586,7 +585,7 @@ fn first_person(rig: &support::Rig) -> String {
     let Screen::Main(main) = rig.handle.latest().screen else {
         panic!("expected the main screen");
     };
-    match main.issues.unwrap().toolbar.assignee.list {
+    match main.issues.unwrap().toolbar.filters.assignee.list {
         j4m_core::snapshot::PeopleView::Listed { people, .. } => people[1].id.clone(),
         other => panic!("expected a list of people, got {other:?}"),
     }
@@ -940,7 +939,13 @@ fn epic_world(fake: &FakeJira, state: &str) {
         attach if attaches(attach) => {
             let _ = scenario::attach_records(fake);
             if is_paged_candidates(attach) {
-                scenario::apply(fake, "large-candidates=CASE:Claims intake:2812").unwrap();
+                for setting in [
+                    "large-candidates=CASE:Claims intake:2812",
+                    "section-matches=CASE:Candidates:audit:30",
+                    "section-filter-refused=CASE:Candidates:broken:The text is not valid.",
+                ] {
+                    scenario::apply(fake, setting).unwrap();
+                }
             }
             if attach == "attach-picker-page-failed" {
                 scenario::apply(fake, "candidates-page-fail=CASE:12").unwrap();
@@ -1319,6 +1324,10 @@ fn is_paged_candidates(state: &str) -> bool {
             | "attach-picker-loading-more"
             | "attach-picker-page-failed"
             | "attach-picker-restarting"
+            | "attach-picker-filtered"
+            | "attach-picker-filtering"
+            | "attach-picker-no-match"
+            | "attach-picker-refused"
     )
 }
 
@@ -1358,6 +1367,15 @@ fn add_existing(rig: &support::Rig, state: &str) -> Option<Held> {
     loading.or(saving)
 }
 
+fn candidate_text(rig: &support::Rig, text: &str) {
+    rig.handle.send(Intent::SetCandidateText {
+        text: text.to_owned(),
+    });
+    rig.quiet();
+    rig.clock.advance(j4m_core::PAUSE);
+    rig.quiet();
+}
+
 fn paged_candidates(rig: &support::Rig, state: &str) -> Option<Held> {
     let list = j4m_core::snapshot::ListId::AddExisting;
     match state {
@@ -1374,6 +1392,20 @@ fn paged_candidates(rig: &support::Rig, state: &str) -> Option<Held> {
             let held = rig.hold(Call::SearchCandidates);
             rig.handle.send(Intent::Refresh);
             Some(held)
+        }
+        "attach-picker-filtered" | "attach-picker-filtering" => {
+            let held =
+                (state == "attach-picker-filtering").then(|| rig.hold(Call::SearchCandidates));
+            candidate_text(rig, "audit");
+            held
+        }
+        "attach-picker-no-match" => {
+            candidate_text(rig, "zzz-no-such-issue");
+            None
+        }
+        "attach-picker-refused" => {
+            candidate_text(rig, "broken");
+            None
         }
         _ => None,
     }
@@ -1537,8 +1569,15 @@ fn focus_target(state: &str, keys: Option<&NavigationKeys>) -> Option<String> {
 fn board_project(state: &str) -> &'static str {
     match state {
         "board-capped" => "OPS",
-        "board-sprint" | "board-sprint-empty" | "board-no-sprint" | "board-filtered"
-        | "board-no-match" | "board-bar-disabled" | "board-count-tip" => "CASE",
+        "board-sprint"
+        | "board-sprint-empty"
+        | "board-no-sprint"
+        | "board-filtered"
+        | "board-filtering"
+        | "board-filter-refused"
+        | "board-no-match"
+        | "board-bar-disabled"
+        | "board-count-tip" => "CASE",
         picker if picker.starts_with("board-picker-") => "MULTI",
         narrow if fits_the_window(narrow) => "CASE",
         _ => "CASE1",
@@ -1570,12 +1609,25 @@ fn move_a_card(rig: &support::Rig, state: &str) -> Option<Held> {
     held
 }
 
+fn refuse_broken(fake: &FakeJira, state: &str) {
+    if state.ends_with("filter-refused") {
+        let setting = "section-filter-refused=CASE:Sprint 14:broken:The text is not valid.";
+        scenario::apply(fake, setting).unwrap();
+    }
+}
+
 fn board_world(fake: &FakeJira, state: &str) {
     match state {
         "board-capped" => scenario::board_cap(fake),
         "board-first-page-failed" => fake.refuse_next(Call::BoardIssues, 500),
-        "board-filtered" | "board-no-match" | "board-bar-disabled" | "board-count-tip" => {
+        "board-filtered"
+        | "board-filtering"
+        | "board-filter-refused"
+        | "board-no-match"
+        | "board-bar-disabled"
+        | "board-count-tip" => {
             let _ = scenario::filter_mix(fake);
+            refuse_broken(fake, state);
         }
         "board-empty" | "board-sprint-empty" => {}
         moved if CARD_MOVE_STATES.contains(&moved) => {
@@ -1913,20 +1965,27 @@ fn move_a_row(rig: &support::Rig, state: &str) -> Option<Held> {
     held
 }
 
-fn filter_view(rig: &support::Rig, state: &str) {
+fn filter_view(rig: &support::Rig, state: &str) -> Option<Held> {
     let text = |text: &str| Intent::SetFilterText {
         text: text.to_owned(),
     };
     let intent = match state {
-        "board-filtered" | "board-count-tip" | "backlog-filtered" => text("the"),
+        "board-filtered" | "board-filtering" | "board-count-tip" | "backlog-filtered" => {
+            text("the")
+        }
         "board-no-match" | "kanban-backlog-no-match" => text("zzz-no-such-issue"),
+        "board-filter-refused" | "backlog-filter-refused" => text("broken"),
         "backlog-section-no-match" => Intent::TickLabel {
             label: "urgent".to_owned(),
         },
-        _ => return,
+        _ => return None,
     };
+    let held = (state == "board-filtering").then(|| rig.hold(Call::SprintIssues));
     rig.handle.send(intent);
     rig.quiet();
+    rig.clock.advance(j4m_core::PAUSE);
+    rig.quiet();
+    held
 }
 
 fn palette_intent(rig: &support::Rig, intent: PaletteIntent) {
@@ -2104,15 +2163,15 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     }
     if state.starts_with("board-") {
         let held = show_board(rig, state);
-        filter_view(rig, state);
+        let filtering = filter_view(rig, state);
         narrow_board(rig, state);
-        return held.or_else(|| move_a_card(rig, state));
+        return held.or(filtering).or_else(|| move_a_card(rig, state));
     }
     if state.starts_with("backlog-") || state.starts_with("kanban-backlog-") {
         let held = show_backlog(rig, state);
-        filter_view(rig, state);
+        let filtering = filter_view(rig, state);
         narrow_backlog(rig, state);
-        return held.or_else(|| move_a_row(rig, state));
+        return held.or(filtering).or_else(|| move_a_row(rig, state));
     }
     if is_issues_flow(state) {
         return issues_flow(rig, state);
@@ -2354,8 +2413,9 @@ fn world_for(fake: &FakeJira, state: &str) {
         "properties-revealed" => bug_with_root_cause(fake),
         epics if shows_epics(epics) => epic_world(fake, epics),
         board if board.starts_with("board-") => board_world(fake, board),
-        "backlog-filtered" | "backlog-section-no-match" => {
+        "backlog-filtered" | "backlog-filter-refused" | "backlog-section-no-match" => {
             let _ = scenario::filter_mix(fake);
+            refuse_broken(fake, state);
         }
         "backlog-selected-720" => {
             let _ = scenario::backlog_cap(fake, 1_000);
@@ -2647,9 +2707,10 @@ fn capture_candidates(
     let handle = Rc::clone(&rig.handle);
     let window = cx
         .open_window(size(px(480.), px(200.)), |window, app| {
+            let search = app.new(|cx| InputState::new(window, cx));
             let shown = app.new(|cx| Candidates {
                 view,
-                controls: AttachControls::new(&handle, cx),
+                controls: AttachControls::new(&handle, search, cx),
                 handle,
             });
             app.new(|cx| Root::new(shown, window, cx))

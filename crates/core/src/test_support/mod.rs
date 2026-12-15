@@ -17,8 +17,9 @@ pub use board::{
     board_ready, board_sync, board_view, card_keys, choice_of, choose_board, column_counts,
     column_keys, column_status_id, drawn_card, drawn_columns, drawn_section, edit_issue_record,
     empty_line, kanban_backlog, kanban_keys, kanban_keys_of, kanban_of, named_columns,
-    open_board_card, picker_of, retry_board, section_keys, sections_of, sent_calls, sent_details,
-    show_backlog, show_board, show_tab, status_clause, tab_label, tab_strip, tabs_of, toggle_of,
+    no_match_line, open_board_card, picker_of, retry_board, section_keys, sections_of, sent_calls,
+    sent_details, show_backlog, show_board, show_tab, status_clause, tab_label, tab_strip, tabs_of,
+    toggle_of,
 };
 pub use clock::{GatedClock, ManualClock};
 pub use content::content_blocks;

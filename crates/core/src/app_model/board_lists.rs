@@ -3,10 +3,11 @@ use std::collections::HashSet;
 use jira_api::{BacklogSearch, BoardIssueQuery, CardList, JiraError, SectionList, SectionQuery};
 
 use super::board::{Replayed, replay_kept};
+use super::board_search::in_tab;
 use super::list_end::page_cmds;
 use super::{AppModel, Cmd, PageQuery, Place};
 use crate::copy;
-use crate::snapshot::{BoardTab, ListId, SectionKey, ViewKind};
+use crate::snapshot::{ListId, SectionKey, ViewKind};
 use crate::state::backlog::{
     BacklogAnswer, BacklogLists, BacklogResult, HeadLists, KanbanList, Section, SprintHead,
 };
@@ -14,7 +15,9 @@ use crate::state::board::{
     BoardCards, BoardHead, BoardLine, BoardMemory, BoardResult, BoardState, Placed,
 };
 use crate::state::board_query::BoardQuery;
+use crate::state::issue_filter::IssueFilter;
 use crate::state::issue_list::IssueList;
+use crate::state::issue_lists::FilterState;
 use crate::state::kept_list::{KeptList, Paged};
 use crate::state::paged_list::{Ask, PageAnswer, Phase, Reach};
 
@@ -24,29 +27,33 @@ fn cards_query(head: &BoardHead, query: Option<BoardQuery>) -> BoardQuery {
     query.unwrap_or_else(|| BoardQuery::Cards {
         kind: head.line.kind,
         query: BoardIssueQuery {
+            clauses: Vec::new(),
             list: CardList::Board {
                 board_id: head.line.id,
                 sub_query: None,
             },
             status_ids: Vec::new(),
         },
+        filter: IssueFilter::default(),
     })
 }
 
-fn section_query(project: &str, board: u64, key: SectionKey) -> BoardQuery {
+fn section_query(project: &str, board: u64, key: SectionKey, filter: &IssueFilter) -> BoardQuery {
     let list = match key {
         SectionKey::Sprint(id) => SectionList::Sprint(id),
         SectionKey::Backlog => SectionList::Backlog(board),
     };
     BoardQuery::Section {
         query: SectionQuery {
+            clauses: Vec::new(),
             list,
             project_key: project.to_owned(),
         },
+        filter: filter.clone(),
     }
 }
 
-fn current_query(kept: &KeptList<BoardQuery>) -> &BoardQuery {
+pub(super) fn current_query(kept: &KeptList<BoardQuery>) -> &BoardQuery {
     &kept.restart.as_ref().unwrap_or(&kept.shown).query
 }
 
@@ -76,7 +83,11 @@ impl AppModel {
             list,
             self.generation,
             asks,
-            |generation| kept.query_of(generation).cloned().map(PageQuery::Board),
+            |generation| {
+                kept.query_of(generation)
+                    .cloned()
+                    .map(|query| PageQuery::Board(Box::new(query)))
+            },
         )
     }
 
@@ -97,39 +108,27 @@ impl AppModel {
         };
         let next = self.generation + 1;
         let saving = self.kanban_saving(board);
+        let tab = self.open_tab();
+        let grouped = in_tab(tab, list);
+        let run_state = self.board_filters.run.state();
+        let filtering = grouped && run_state == FilterState::Filtering;
+        let busy = grouped && run_state != FilterState::Idle;
+        let error = result.as_ref().err().cloned();
         let Some(memory) = self.board_memories.get_mut(project) else {
             return Vec::new();
         };
         if list == ListId::KanbanBacklog && token.is_none() {
             let falls = matches!(&result, Err(error) if error.status_code() == Some(400))
-                && memory
-                    .list(board, list)
-                    .and_then(|kept| kept.query_of(generation))
-                    .is_some_and(|query| matches!(query, BoardQuery::Kanban { .. }));
+                && memory.list(board, list).is_some_and(|kept| {
+                    let asked = kept.query_of(generation);
+                    asked.is_some_and(|query| matches!(query, BoardQuery::Kanban { .. }))
+                        && (kept.is_fresh() || asked.is_some_and(|query| query.filter().is_empty()))
+                });
             if falls {
                 return self.fall_back(project, board, generation);
             }
         }
-        let result = match (list, result) {
-            (ListId::Section(key), Ok((rows, next_token))) => {
-                let earlier: HashSet<String> = memory
-                    .backlogs
-                    .get(&board)
-                    .map(|held| {
-                        held.held_before(key)
-                            .into_iter()
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let rows = rows
-                    .into_iter()
-                    .filter(|row| !earlier.contains(&row.key))
-                    .collect();
-                Ok((rows, next_token))
-            }
-            (_, result) => result,
-        };
+        let result = without_earlier_rows(memory, board, list, result);
         let Some(kept) = memory.list_mut(board, list) else {
             return Vec::new();
         };
@@ -137,10 +136,14 @@ impl AppModel {
             return Vec::new();
         };
         let mut former: Option<IssueList> = None;
+        let mut refused = false;
         let (asks, landed, failed) = match paged {
-            Paged::Shown(asks) => (asks, false, false),
+            Paged::Shown(asks) => {
+                refused = filtering && matches!(kept.shown.phase, Phase::FailedEmpty { .. });
+                (asks, false, false)
+            }
             Paged::Restart(asks) => {
-                let landed = kept.restart_landed();
+                let landed = !busy && kept.restart_landed();
                 if landed {
                     former = Some(kept.shown.rows.clone());
                     kept.land();
@@ -148,7 +151,10 @@ impl AppModel {
                 (asks, landed, false)
             }
             Paged::RestartFailed { .. } => {
-                if kept.holding() {
+                if filtering {
+                    refused = true;
+                    (Vec::new(), false, false)
+                } else if kept.holding() {
                     (kept.drop_restart(next), false, true)
                 } else {
                     kept.fail_restart(next);
@@ -172,11 +178,14 @@ impl AppModel {
         if landed {
             self.settle_selection();
         }
+        if refused && let Some(error) = &error {
+            cmds.extend(self.refuse_tab(error));
+        }
         cmds.extend(self.start_owed_rereads(project, board));
         cmds
     }
 
-    fn kanban_saving(&self, board: u64) -> HashSet<String> {
+    pub(super) fn kanban_saving(&self, board: u64) -> HashSet<String> {
         self.card_moves
             .iter()
             .filter(|(_, moving)| moving.run.is_some() && moving.board == board)
@@ -184,7 +193,7 @@ impl AppModel {
             .collect()
     }
 
-    fn land_head(
+    pub(super) fn land_head(
         &mut self,
         project: &str,
         board: u64,
@@ -282,7 +291,10 @@ impl AppModel {
             .and_then(|kept| kept.query_of(generation))
             .cloned();
         let Some(BoardQuery::Kanban {
-            status_ids, kind, ..
+            status_ids,
+            kind,
+            filter,
+            ..
         }) = asked
         else {
             return Vec::new();
@@ -311,6 +323,7 @@ impl AppModel {
                 search,
                 status_ids,
                 kind,
+                filter,
             },
             next,
         );
@@ -336,6 +349,9 @@ impl AppModel {
             .restart
             .as_ref()
             .is_some_and(|restart| restart.generation == generation);
+        if restarting && self.board_filters.run.filtering() {
+            return self.refuse_tab(error);
+        }
         if restarting {
             let asks = kept.drop_restart(next);
             self.generation = next;
@@ -343,6 +359,7 @@ impl AppModel {
             return self.board_cmds(project, board, ListId::KanbanBacklog, asks);
         }
         memory.backlogs.remove(&board);
+        self.board_filters.run.stop();
         if let Some(load) = self.board.as_mut() {
             load.backlog.state = BoardState::Failed(line);
         }
@@ -379,34 +396,7 @@ impl AppModel {
         self.board_cmds(&project, board, list, asks)
     }
 
-    pub(super) fn restart_tab_lists(
-        &mut self,
-        project: &str,
-        board: u64,
-        tab: Option<BoardTab>,
-    ) -> Vec<Cmd> {
-        let Some(memory) = self.board_memories.get(project) else {
-            return Vec::new();
-        };
-        let lists: Vec<ListId> = memory
-            .lists_of(board)
-            .into_iter()
-            .filter(|list| {
-                matches!(
-                    (tab, list),
-                    (None, _)
-                        | (Some(BoardTab::Board), ListId::Board)
-                        | (
-                            Some(BoardTab::Backlog),
-                            ListId::Section(_) | ListId::KanbanBacklog
-                        )
-                )
-            })
-            .collect();
-        self.restart_lists(project, board, &lists)
-    }
-
-    fn with_board_memory(
+    pub(super) fn with_board_memory(
         &mut self,
         (project, board): (&str, u64),
         work: impl FnOnce(&mut BoardMemory, &mut dyn FnMut() -> u64) -> Vec<(ListId, Vec<Ask>)>,
@@ -503,6 +493,7 @@ impl AppModel {
         query: Option<BoardQuery>,
     ) -> Vec<Cmd> {
         let board = head.line.id;
+        let filter = self.board_asked();
         let mut counter = self.generation;
         let mut next = || {
             counter += 1;
@@ -510,7 +501,7 @@ impl AppModel {
         };
         let mut cmds = Vec::new();
         let memory = self.board_memories.entry(project.to_owned()).or_default();
-        let wanted = cards_query(&head, query);
+        let wanted = cards_query(&head, query).with_filter(filter);
         let mut asked = Vec::new();
         if let Some(BoardResult::Cards(cards)) = memory.kept.get_mut(&board) {
             if wanted.asks_nothing() {
@@ -567,9 +558,12 @@ impl AppModel {
             counter += 1;
             counter
         };
+        let mut reads = Reads {
+            filter: self.board_filters.run.asked().clone(),
+            ..Reads::default()
+        };
         let memory = self.board_memories.entry(project.to_owned()).or_default();
         let former = memory.backlogs.remove(&board).map(|result| result.lists);
-        let mut reads = Reads::default();
         let lists = match lists {
             HeadLists::Sections(heads) => BacklogLists::Sections(section_lists(
                 (project, line.id),
@@ -596,7 +590,7 @@ impl AppModel {
             },
         );
         self.generation = counter;
-        let Reads { asked, stopped } = reads;
+        let Reads { asked, stopped, .. } = reads;
         let mut cmds: Vec<Cmd> = stopped
             .into_iter()
             .map(|list| Cmd::StopList { list })
@@ -614,6 +608,7 @@ impl AppModel {
 struct Reads {
     asked: Vec<(ListId, Vec<Ask>)>,
     stopped: Vec<ListId>,
+    filter: IssueFilter,
 }
 
 fn section_lists(
@@ -641,7 +636,7 @@ fn section_lists(
         let mut section = if let Some(at) = at {
             held.remove(at)
         } else {
-            let (kept, asks) = started(section_query(project, board, key), next());
+            let (kept, asks) = started(section_query(project, board, key, &reads.filter), next());
             reads.asked.push((ListId::Section(key), asks));
             Section::new(key, None, kept)
         };
@@ -662,11 +657,13 @@ fn kanban_list(
 ) -> Box<KanbanList> {
     let wanted = BoardQuery::Kanban {
         query: SectionQuery {
+            clauses: Vec::new(),
             list: SectionList::Kanban(line.id),
             project_key: project.to_owned(),
         },
         status_ids: status_ids.clone(),
         kind: line.kind,
+        filter: reads.filter.clone(),
     };
     let held = match former {
         Some(BacklogLists::Kanban(held)) => Some(held),
@@ -697,4 +694,32 @@ fn kanban_list(
     list.status_ids = status_ids;
     list.filter_id = filter_id;
     list
+}
+
+fn without_earlier_rows(
+    memory: &BoardMemory,
+    board: u64,
+    list: ListId,
+    result: PageAnswer,
+) -> PageAnswer {
+    match (list, result) {
+        (ListId::Section(key), Ok((rows, next_token))) => {
+            let earlier: HashSet<String> = memory
+                .backlogs
+                .get(&board)
+                .map(|held| {
+                    held.held_before(key)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let rows = rows
+                .into_iter()
+                .filter(|row| !earlier.contains(&row.key))
+                .collect();
+            Ok((rows, next_token))
+        }
+        (_, result) => result,
+    }
 }

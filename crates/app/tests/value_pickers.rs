@@ -758,13 +758,13 @@ fn the_board_keeps_its_ids_and_offers_no_label_under_has_all_of(cx: &mut TestApp
     let (fake, _mix) = filter_world();
     let mut ui = signed_in_to_board(cx, &fake, "CASE");
     support::board_filters::open_pill(&mut ui, "label");
-    assert!(ui.has("board-pill-label-list"));
-    assert!(ui.has("board-pill-label-footer"));
-    assert!(ui.has("board-pill-label-mode-any"));
-    ui.click("board-pill-label-mode-all");
+    assert!(ui.has("issues-label-options"));
+    assert!(ui.has("issues-label-footer"));
+    assert!(ui.has("issues-label-match-any"));
+    ui.click("issues-label-match-all");
 
     let no_label = board_value_id(&mut ui, "label", "No label");
-    assert_eq!(ui.node(&no_label).role, Role::CheckBox);
+    assert_eq!(ui.node(&no_label).role, Role::ListBoxOption);
     ui.press("escape");
     tick_on_board(&mut ui, "label", "No label");
     tick_on_board(&mut ui, "label", "intake");

@@ -3,16 +3,15 @@
 
 mod support;
 
-use support::site;
+use support::{
+    cards, follow, kanban_backlog, scrum_backlog, section, site, sprint, sprint_cards, status_ids,
+};
 
 use std::collections::BTreeSet;
 
 use jira_api::local_jira::{FakeJira, FakeSection};
 use jira_api::scenario;
-use jira_api::{
-    BacklogSearch, BoardIssueQuery, CardList, IssueRow, JiraApi, JiraError, SearchPage,
-    SectionList, SectionQuery,
-};
+use jira_api::{BacklogSearch, IssueRow, JiraApi, JiraError, SearchPage, SectionQuery};
 
 const SECTIONS: [&str; 6] = [
     "large-section=CASE:Sprint 14:2300",
@@ -22,79 +21,6 @@ const SECTIONS: [&str; 6] = [
     "large-section=CASE1:Board:2300",
     "large-section=CASE1:Backlog:2100",
 ];
-
-fn sprint(id: u64) -> SectionQuery {
-    SectionQuery {
-        list: SectionList::Sprint(id),
-        project_key: "CASE".to_owned(),
-    }
-}
-
-fn scrum_backlog() -> SectionQuery {
-    SectionQuery {
-        list: SectionList::Backlog(1),
-        project_key: "CASE".to_owned(),
-    }
-}
-
-fn kanban_backlog() -> SectionQuery {
-    SectionQuery {
-        list: SectionList::Kanban(2),
-        project_key: "CASE1".to_owned(),
-    }
-}
-
-async fn status_ids(fake: &FakeJira, board: u64, backlog: bool) -> Vec<String> {
-    let columns = fake.board_configuration(board).await.unwrap().columns;
-    columns
-        .into_iter()
-        .filter(|column| (column.name == "Backlog") == backlog)
-        .flat_map(|column| column.status_ids)
-        .collect()
-}
-
-async fn cards(fake: &FakeJira, board: u64) -> BoardIssueQuery {
-    BoardIssueQuery {
-        list: CardList::Board {
-            board_id: board,
-            sub_query: None,
-        },
-        status_ids: status_ids(fake, board, false).await,
-    }
-}
-
-async fn sprint_cards(fake: &FakeJira, sprint: u64) -> BoardIssueQuery {
-    let mut ids = status_ids(fake, 1, false).await;
-    ids.extend(status_ids(fake, 1, true).await);
-    BoardIssueQuery {
-        list: CardList::Sprint {
-            sprint_id: sprint,
-            project_key: "CASE".to_owned(),
-        },
-        status_ids: ids,
-    }
-}
-
-async fn follow<F, Fut>(mut ask: F) -> Vec<IssueRow>
-where
-    F: FnMut(Option<String>) -> Fut,
-    Fut: Future<Output = Result<SearchPage, JiraError>>,
-{
-    let mut rows = Vec::new();
-    let mut token: Option<String> = None;
-    loop {
-        let page = ask(token.clone()).await.unwrap();
-        rows.extend(page.issues);
-        token = page.next_page_token;
-        if token.is_none() {
-            return rows;
-        }
-    }
-}
-
-async fn section(fake: &FakeJira, query: &SectionQuery) -> Vec<IssueRow> {
-    follow(|token| async move { fake.section_page(query, token.as_deref()).await }).await
-}
 
 async fn page_of(
     fake: &FakeJira,

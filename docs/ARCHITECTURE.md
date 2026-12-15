@@ -200,7 +200,7 @@ Retries, the 30 s rule and the 401 follow the title edit.
 A picker read retries a 429 by the same rule, four requests at most, in the pane and in the create dialog.
 While a save runs, the property shows the pending value and takes no press, and the issue's row and pane carry the saving mark.
 A custom field moves in or out of the empty-fields group only when Jira confirms, and an open or saving one stays in sight.
-A row that a title or property edit changes stays in the list, even when it stops matching, until the manager changes a filter or the list refreshes.
+A row that a title or property edit changes stays in its Issues, Board or Backlog list, even when it stops matching, until the manager changes a filter or the list refreshes.
 A row keeps its place after a priority edit, because grouping orders it by whether the list read it with a priority.
 `A`, `P`, `E` and `L` open the Assignee, Priority, Epic and Labels pickers of the open issue, and `S` focuses the status picker.
 No shortcut runs while a text field holds focus.
@@ -223,7 +223,7 @@ Three gestures select or deselect it: its checkbox, Ctrl or Cmd+click and `X`.
 Shift+click selects the rows from the anchor to it.
 `state::selection::Selection` holds the selected keys and the range anchor for one project and board.
 One settle pass runs after every update.
-It drops a selected issue that left the list, turned `done`, started a move or stopped matching the filters.
+It drops a selected issue that left the list, turned `done` or started a move, and a filter answer that replaces a list drops the issues the new list lacks.
 The selection empties on a switch of project or board.
 `Esc` first stops a drag or closes what is open: a menu, a list, the create dialog, the pane or a focused count tooltip.
 In the filter box, `Esc` leaves the box.
@@ -493,7 +493,7 @@ A kanban tab's count is the number of loaded rows the column holds, in plain dig
 A kanban load reads the board configuration, after the board list on a full load, then every page of `GET /rest/software/1.0/board/{id}/backlog` with the row fields, `maxResults=100` and no `jql`.
 A 400 on the first page switches to the fallback, and the refused list is not read again.
 The fallback reads `GET /rest/api/3/filter/{filterId}` and pages `POST /rest/api/3/search/jql`.
-`BacklogSearch` builds its JQL as `(<filter jql>) AND status in (<ids>) ORDER BY Rank ASC`, with the filter's own `ORDER BY` cut off.
+`BacklogSearch` builds its JQL as `(<filter jql>) AND status in (<ids>) [AND <filter clauses>] ORDER BY Rank ASC`, with the filter's own `ORDER BY` cut off.
 Any other failure, and a later 400, fails the load.
 Each read repeats on a 429 up to four attempts, with a growing wait.
 A Backlog column with no status sends no list, filter or search read and shows the empty message.
@@ -510,16 +510,17 @@ The line names a status from the Issues statuses, else from `BoardMemory::status
 The Board and Backlog tabs share one `BoardFilters` per project and board, apart from the Issues filters.
 Another project, another board or a sign-out resets it, and a relaunch starts without it.
 The filter intents act on the set of the view in sight, which `AppModel::filter_scope` names.
-No filter action sends a request.
+A filter is a search: each list of the tab in sight asks Jira with the text, type and picker clauses the Issues view writes, one search per list after the 300 ms pause, and a Clear filters or a removed value asks at once.
+The lists of the tab dim and read "Filtering…" until every list has answered, and the three sections or columns then change in one snapshot.
+One `FilterRun` holds the wait, the dimming, the filter asked and the filter answered, and a refusal by any list leaves every list as it was and raises Jira's message with Try again.
+A 429 repeats up to four times before it raises "Jira answered 429."
 A tab draws its bar disabled while it loads or after its load fails, and no bar with no board or no active sprint.
-Filters, counts and pill values read the confirmed row values, so a pending or refused write never hides a card or a row.
-A parent that is not at the epic level counts as no epic.
-A capped Backlog section or kanban Backlog counts as 1,000 loaded issues and keeps its `+` under a filter.
-A capped Board counts the cards it draws and keeps its `+`.
+No count reads "n of m": a count is the matches loaded, with a `+` while a list is cut off.
+The Board and Backlog bars offer every value of the project, read once for all views, and a value carries no number.
 The count tooltip's scope is `sprint = <id>` on a scrum Board, the open sprints and the open backlog on a scrum Backlog, and the column status names on kanban.
-The app draws one filter bar for Issues, Board and Backlog, and `Bar` prefixes its ids with `issues` or `board`.
-A change of bar loads the new view's text into the search box and closes the count tooltip.
+The app draws one filter bar for Issues, Board and Backlog with `issues-*` ids, and a change of bar loads the new view's text into the search box and closes the count tooltip.
 A label chip on a card or a row ticks that label in the bar.
+The Add existing picker has its own text, `FilterRun` and pause, and searches the candidates the same way.
 
 ## Epic type discovery
 

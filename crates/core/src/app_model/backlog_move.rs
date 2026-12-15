@@ -321,9 +321,6 @@ impl AppModel {
         }
         let (kept, from, row) = self.uncollapsed_row(load, key)?;
         let from = from?;
-        if !self.shown_by_filters(row) {
-            return None;
-        }
         let heads = kept.heads();
         let destinations = row_destinations(&heads, from, &self.shown_row(row), self.now);
         Some(DrawnMove { from, destinations })

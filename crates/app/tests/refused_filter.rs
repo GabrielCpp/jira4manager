@@ -50,6 +50,7 @@ fn toggle(ui: &mut Ui<'_>, name: &str) {
     let id = ui
         .issues_view()
         .toolbar
+        .filters
         .types
         .options
         .into_iter()

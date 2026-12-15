@@ -113,6 +113,14 @@ impl<Q> KeptList<Q> {
         self.shown.rows.is_empty() && !self.shown.is_whole()
     }
 
+    #[must_use]
+    pub fn first_page_settled(&self) -> bool {
+        match &self.restart {
+            Some(restart) => restart.first_landed,
+            None => !self.shown.awaits_first_page(),
+        }
+    }
+
     pub fn restart_in(
         slot: &mut Option<Self>,
         query: Q,

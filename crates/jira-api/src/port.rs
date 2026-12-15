@@ -84,9 +84,22 @@ pub enum CardList {
 pub struct BoardIssueQuery {
     pub list: CardList,
     pub status_ids: Vec<String>,
+    pub clauses: Vec<String>,
+}
+
+fn and_all(head: String, clauses: &[String]) -> String {
+    clauses
+        .iter()
+        .fold(head, |text, clause| format!("{text} AND {clause}"))
 }
 
 impl BoardIssueQuery {
+    #[must_use]
+    pub fn with_clauses(mut self, clauses: Vec<String>) -> Self {
+        self.clauses = clauses;
+        self
+    }
+
     #[must_use]
     pub fn path(&self) -> String {
         match &self.list {
@@ -100,7 +113,7 @@ impl BoardIssueQuery {
     #[must_use]
     pub fn jql(&self) -> String {
         let statuses = format!("status in ({})", self.status_ids.join(", "));
-        match &self.list {
+        let head = match &self.list {
             CardList::Board { sub_query, .. } => {
                 match sub_query
                     .as_deref()
@@ -114,7 +127,8 @@ impl BoardIssueQuery {
             CardList::Sprint { project_key, .. } => {
                 format!("project = {project_key} AND {statuses}")
             }
-        }
+        };
+        and_all(head, &self.clauses)
     }
 }
 
@@ -129,9 +143,16 @@ pub enum SectionList {
 pub struct SectionQuery {
     pub list: SectionList,
     pub project_key: String,
+    pub clauses: Vec<String>,
 }
 
 impl SectionQuery {
+    #[must_use]
+    pub fn with_clauses(mut self, clauses: Vec<String>) -> Self {
+        self.clauses = clauses;
+        self
+    }
+
     #[must_use]
     pub fn path(&self) -> String {
         match self.list {
@@ -145,10 +166,12 @@ impl SectionQuery {
     #[must_use]
     pub fn jql(&self) -> Option<String> {
         match self.list {
-            SectionList::Sprint(_) | SectionList::Backlog(_) => {
-                Some(format!("project = {}", self.project_key))
-            }
-            SectionList::Kanban(_) => None,
+            SectionList::Sprint(_) | SectionList::Backlog(_) => Some(and_all(
+                format!("project = {}", self.project_key),
+                &self.clauses,
+            )),
+            SectionList::Kanban(_) if self.clauses.is_empty() => None,
+            SectionList::Kanban(_) => Some(self.clauses.join(" AND ")),
         }
     }
 
@@ -161,19 +184,37 @@ impl SectionQuery {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BacklogSearch {
     pub jql: String,
+    saved: String,
+    status_ids: Vec<String>,
 }
 
 impl BacklogSearch {
     #[must_use]
     pub fn new(filter_jql: &str, status_ids: &[String]) -> Self {
-        let ranked = format!("status in ({}) ORDER BY Rank ASC", status_ids.join(", "));
-        let clause = without_order(filter_jql);
-        let jql = if clause.is_empty() {
-            ranked
-        } else {
-            format!("({clause}) AND {ranked}")
+        let saved = without_order(filter_jql).to_owned();
+        let mut search = Self {
+            jql: String::new(),
+            saved,
+            status_ids: status_ids.to_vec(),
         };
-        Self { jql }
+        search.jql = search.render(&[]);
+        search
+    }
+
+    #[must_use]
+    pub fn with_clauses(mut self, clauses: &[String]) -> Self {
+        self.jql = self.render(clauses);
+        self
+    }
+
+    fn render(&self, clauses: &[String]) -> String {
+        let statuses = format!("status in ({})", self.status_ids.join(", "));
+        let head = if self.saved.is_empty() {
+            statuses
+        } else {
+            format!("({}) AND {statuses}", self.saved)
+        };
+        format!("{} ORDER BY Rank ASC", and_all(head, clauses))
     }
 
     #[must_use]
@@ -303,6 +344,7 @@ pub struct IssueQuery {
     pub type_ids: Vec<String>,
     pub parents: Vec<String>,
     pub scope: Scope,
+    pub clauses: Vec<String>,
     text: Text,
 }
 
@@ -314,6 +356,7 @@ impl IssueQuery {
             type_ids: type_ids.to_vec(),
             parents: Vec::new(),
             scope: scope.into(),
+            clauses: Vec::new(),
             text: Text::Port(scope),
         }
     }
@@ -325,8 +368,15 @@ impl IssueQuery {
             type_ids: type_ids.to_vec(),
             parents: Vec::new(),
             scope: scope.into(),
+            clauses: Vec::new(),
             text: Text::Rendered(jql),
         }
+    }
+
+    #[must_use]
+    pub fn with_clauses(mut self, clauses: Vec<String>) -> Self {
+        self.clauses = clauses;
+        self
     }
 
     #[must_use]
@@ -359,6 +409,7 @@ impl IssueQuery {
             Text::Rendered(jql) => return jql.clone(),
             Text::Port(scope) => scope,
         };
+        let head = and_all(head, &self.clauses);
         match scope {
             PortScope::Epics => format!("{head} ORDER BY updated DESC"),
             PortScope::OpenEpics | PortScope::Candidates => {
@@ -501,6 +552,7 @@ mod tests {
 
     fn board(statuses: &[&str], sub_query: Option<&str>) -> BoardIssueQuery {
         BoardIssueQuery {
+            clauses: Vec::new(),
             list: CardList::Board {
                 board_id: 2,
                 sub_query: sub_query.map(str::to_owned),
@@ -511,6 +563,7 @@ mod tests {
 
     fn sprint(statuses: &[&str]) -> BoardIssueQuery {
         BoardIssueQuery {
+            clauses: Vec::new(),
             list: CardList::Sprint {
                 sprint_id: 14,
                 project_key: "CASE".to_owned(),
@@ -545,6 +598,7 @@ mod tests {
     #[test]
     fn a_section_list_asks_the_project_alone_with_the_row_fields() {
         let section = |list| SectionQuery {
+            clauses: Vec::new(),
             list,
             project_key: "CASE".to_owned(),
         };
@@ -562,6 +616,7 @@ mod tests {
     #[test]
     fn the_kanban_backlog_list_takes_the_backlog_path_and_asks_no_jql() {
         let kanban = SectionQuery {
+            clauses: Vec::new(),
             list: SectionList::Kanban(2),
             project_key: "CASE1".to_owned(),
         };
@@ -755,6 +810,111 @@ mod tests {
         assert_eq!(
             children.fields(),
             ["summary", "status", "issuetype", "assignee"]
+        );
+    }
+
+    fn clauses() -> Vec<String> {
+        vec![
+            "issuetype in (10100)".to_owned(),
+            "text ~ \"audit*\"".to_owned(),
+        ]
+    }
+
+    #[test]
+    fn a_sprint_card_search_writes_the_clauses_after_the_statuses() {
+        let card = |clauses| {
+            BoardIssueQuery {
+                list: CardList::Sprint {
+                    sprint_id: 14,
+                    project_key: "CASE".to_owned(),
+                },
+                status_ids: vec!["1".to_owned(), "2".to_owned()],
+                clauses: Vec::new(),
+            }
+            .with_clauses(clauses)
+        };
+
+        assert_eq!(
+            card(Vec::new()).jql(),
+            "project = CASE AND status in (1, 2)"
+        );
+        assert_eq!(
+            card(clauses()).jql(),
+            "project = CASE AND status in (1, 2) AND issuetype in (10100) AND text ~ \"audit*\""
+        );
+    }
+
+    #[test]
+    fn a_kanban_card_search_writes_the_clauses_after_the_sub_query() {
+        let query = BoardIssueQuery {
+            list: CardList::Board {
+                board_id: 2,
+                sub_query: Some("labels = a".to_owned()),
+            },
+            status_ids: vec!["1".to_owned()],
+            clauses: Vec::new(),
+        }
+        .with_clauses(clauses());
+
+        assert_eq!(
+            query.jql(),
+            "status in (1) AND (labels = a) AND issuetype in (10100) AND text ~ \"audit*\""
+        );
+    }
+
+    #[test]
+    fn a_section_search_writes_the_clauses_after_the_project_and_a_kanban_one_alone() {
+        let section = |list, clauses| {
+            SectionQuery {
+                list,
+                project_key: "CASE".to_owned(),
+                clauses: Vec::new(),
+            }
+            .with_clauses(clauses)
+        };
+
+        assert_eq!(
+            section(SectionList::Sprint(14), Vec::new())
+                .jql()
+                .as_deref(),
+            Some("project = CASE")
+        );
+        assert_eq!(
+            section(SectionList::Backlog(1), clauses()).jql().as_deref(),
+            Some("project = CASE AND issuetype in (10100) AND text ~ \"audit*\"")
+        );
+        assert_eq!(section(SectionList::Kanban(2), Vec::new()).jql(), None);
+        assert_eq!(
+            section(SectionList::Kanban(2), clauses()).jql().as_deref(),
+            Some("issuetype in (10100) AND text ~ \"audit*\"")
+        );
+    }
+
+    #[test]
+    fn a_backlog_search_keeps_the_saved_filter_in_brackets_and_ends_by_one_rank_order() {
+        let ids = vec!["1".to_owned(), "2".to_owned()];
+        let plain = BacklogSearch::new("project = A OR project = B ORDER BY updated", &ids);
+        let narrowed = plain.clone().with_clauses(&clauses());
+
+        assert_eq!(
+            plain.jql,
+            "(project = A OR project = B) AND status in (1, 2) ORDER BY Rank ASC"
+        );
+        assert_eq!(
+            narrowed.jql,
+            "(project = A OR project = B) AND status in (1, 2) AND issuetype in (10100) AND text ~ \"audit*\" ORDER BY Rank ASC"
+        );
+    }
+
+    #[test]
+    fn a_candidates_search_writes_the_clauses_before_the_open_category() {
+        let ids = vec!["10100".to_owned()];
+        let query = IssueQuery::new("CASE", &ids, PortScope::Candidates)
+            .with_clauses(vec!["text ~ \"audit*\"".to_owned()]);
+
+        assert_eq!(
+            query.jql(),
+            "project = CASE AND issuetype in (10100) AND text ~ \"audit*\" AND statusCategory != Done ORDER BY key ASC"
         );
     }
 }

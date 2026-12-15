@@ -18,7 +18,7 @@ use support::board::{
     pane_reads, parts_of, rank_world, refresh, retry_twice_with_the_board_list_held,
     signed_in_to_board,
 };
-use support::board_filters::{CASE1_TYPES, bar_stops};
+use support::board_filters::bar_stops;
 use support::epics::{assert_role, focus_is};
 use support::{Ui, assert_named, choose, created_key, none, some};
 
@@ -742,7 +742,7 @@ fn tab_walks_cards_in_column_order_with_each_chip_after_its_card(cx: &mut TestAp
     let mut walk: Vec<String> = ["refresh", "board-tab-board", "board-tab-backlog"]
         .map(str::to_owned)
         .to_vec();
-    walk.extend(bar_stops(&CASE1_TYPES));
+    walk.extend(bar_stops());
     walk.extend(
         [
             "card-CASE1-1",

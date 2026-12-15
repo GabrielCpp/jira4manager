@@ -62,7 +62,7 @@ fn a_text_goes_to_jira_once_after_the_pause_and_the_list_shows_what_it_answers()
     assert!(!issues_view(&harness).dimmed);
     assert_eq!(view_count(&harness).as_deref(), Some("2 issues"));
     assert!(all_summaries(&harness).contains(&BUG.to_owned()));
-    assert_eq!(toolbar_view(&harness).text.text, "export time");
+    assert_eq!(toolbar_view(&harness).filters.text.text, "export time");
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn typing_on_makes_the_earlier_answer_stale() {
 
     assert_eq!(view_count(&harness).as_deref(), Some("2 issues"));
     assert_eq!(all_summaries(&harness).len(), 2);
-    assert_eq!(toolbar_view(&harness).text.text, "export time");
+    assert_eq!(toolbar_view(&harness).filters.text.text, "export time");
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn emptying_the_text_sends_what_is_left() {
     let sent = open_jqls(&fake).pop().unwrap();
     assert!(!sent.contains("text ~"), "{sent}");
     assert!(sent.contains("issuetype in ("), "{sent}");
-    assert_eq!(toolbar_view(&harness).text.text, "");
+    assert_eq!(toolbar_view(&harness).filters.text.text, "");
 }
 
 #[test]

@@ -36,10 +36,10 @@ fn cut_off_model() -> (crate::app_model::AppModel, Vec<Cmd>) {
 #[test]
 fn the_picker_opens_lists_the_types_in_jira_order_and_closes() {
     let (mut model, _) = cut_off_model();
-    assert!(!toolbar(&model).types.open);
+    assert!(!toolbar(&model).filters.types.open);
 
     send(&mut model, Intent::ToggleTypeList);
-    let picker = toolbar(&model).types;
+    let picker = toolbar(&model).filters.types;
     assert!(picker.open);
     let names: Vec<&str> = picker
         .options
@@ -50,7 +50,7 @@ fn the_picker_opens_lists_the_types_in_jira_order_and_closes() {
     assert!(picker.options.iter().all(|option| !option.ticked));
 
     send(&mut model, Intent::CloseTypeList);
-    assert!(!toolbar(&model).types.open);
+    assert!(!toolbar(&model).filters.types.open);
 }
 
 #[test]
@@ -94,6 +94,6 @@ fn a_tick_waits_for_the_pause_and_marks_the_picker_ticked_at_once() {
 
     let cmds = send(&mut model, Intent::TickType { id: "2".to_owned() });
 
-    assert!(toolbar(&model).types.ticked);
+    assert!(toolbar(&model).filters.types.ticked);
     assert!(cmds.iter().all(|cmd| !matches!(cmd, Cmd::ListPage { .. })));
 }

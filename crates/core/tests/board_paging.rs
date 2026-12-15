@@ -12,8 +12,8 @@ use j4m_core::snapshot::{
 use j4m_core::test_support::{
     CoreHarness, await_sent, board_card, board_content, board_failure, board_line, board_loaded,
     board_open, board_ready, board_sync, board_view, card_keys, choose_board, column_counts,
-    column_keys, drawn_columns, edit_issue_record, empty_line, open_board_card, retry_board,
-    sent_calls, show_board, show_tab, tab_strip,
+    column_keys, drawn_columns, edit_issue_record, empty_line, no_match_line, open_board_card,
+    retry_board, sent_calls, show_board, show_tab, tab_strip,
 };
 use jira_api::local_jira::{BoardDef, Call, FakeJira, FakeSection, Held};
 use jira_api::{JiraError, scenario};
@@ -288,7 +288,7 @@ fn a_board_of_nought_twelve_a_thousand_and_a_thousand_and_one_ends_exactly_where
 }
 
 #[test]
-fn a_filter_over_a_cut_off_board_counts_what_is_loaded_with_a_plus_and_sends_nothing() {
+fn a_text_over_a_cut_off_board_asks_jira_and_draws_only_what_it_finds() {
     for flavour in FLAVOURS {
         let fake = flavour.world(2_300);
         let marked = [1, 2, 3];
@@ -299,43 +299,31 @@ fn a_filter_over_a_cut_off_board_counts_what_is_loaded_with_a_plus_and_sends_not
             });
         }
         let harness = opened_first_run(flavour, &fake);
-        let loaded = flavour.expected(RUN);
         let sent = flavour.pages(&fake);
         let total = count(&harness, Call::Boards);
 
-        for (text, matching) in [("marked", marked.len()), ("nothing like it", 0)] {
-            support::type_text(&harness, text);
-            support::after_pause(&harness);
-            harness.settle();
+        support::filter_by_text(&harness, "marked");
 
-            let matched = |column: usize| {
-                marked
-                    .iter()
-                    .filter(|at| (*at - 1) % flavour.columns().len() == column)
-                    .count()
-                    * usize::from(matching > 0)
-            };
-            let expected: Vec<String> = loaded
-                .iter()
-                .enumerate()
-                .map(|(column, numbers)| {
-                    format!(
-                        "{} of {}",
-                        matched(column),
-                        copy::counted(numbers.len(), true)
-                    )
-                })
-                .collect();
-            assert_eq!(column_counts(&harness), expected, "{flavour:?} {text}");
-            assert_eq!(
-                toolbar(&harness),
-                Some(format!("{matching} of {}", copy::issues_counted(RUN, true))),
-                "{flavour:?} {text}"
-            );
-            assert_eq!(end_of(&harness), Some(more(RUN)), "{flavour:?} {text}");
-            assert_eq!(flavour.pages(&fake), sent, "{flavour:?} {text}");
-            assert_eq!(count(&harness, Call::Boards), total, "{flavour:?} {text}");
-        }
+        let keys = card_keys(&harness);
+        assert_eq!(keys.len(), marked.len(), "{flavour:?}");
+        assert_eq!(
+            toolbar(&harness),
+            Some(tally(marked.len(), false)),
+            "{flavour:?}"
+        );
+        assert_eq!(end_of(&harness), None, "{flavour:?}");
+        assert_eq!(flavour.pages(&fake), sent + 1, "{flavour:?}");
+        assert_eq!(count(&harness, Call::Boards), total, "{flavour:?}");
+
+        support::filter_by_text(&harness, "nothing like it");
+
+        assert_eq!(card_keys(&harness), Vec::<String>::new(), "{flavour:?}");
+        assert_eq!(toolbar(&harness), Some(tally(0, false)), "{flavour:?}");
+        assert_eq!(
+            no_match_line(&harness).as_deref(),
+            Some(copy::NO_MATCH),
+            "{flavour:?}"
+        );
     }
 }
 
@@ -687,26 +675,22 @@ fn a_refresh_keeps_the_rows_counts_filter_and_busy_end_until_the_first_page_land
         support::type_text(&harness, "issue 1");
         support::after_pause(&harness);
         harness.settle();
-        let matching = (1..=2 * RUN)
-            .filter(|at| flavour.summary(*at).contains("issue 1"))
-            .count();
         let before = (
             drawn_columns(&harness),
             column_counts(&harness),
             toolbar(&harness),
         );
-        assert_eq!(
-            before.2,
-            Some(format!(
-                "{} of {}",
-                copy::counted(matching, false),
-                copy::issues_counted(2 * RUN, true)
-            ))
+        assert!(
+            before
+                .2
+                .as_deref()
+                .is_some_and(|count| !count.contains(" of "))
         );
+        let sent = flavour.pages(&fake);
         let page = fake.hold_section_page(flavour.section(), 1);
 
         harness.send(Intent::Refresh);
-        await_sent(&harness, flavour.call(), 21);
+        await_sent(&harness, flavour.call(), sent + 1);
 
         assert_eq!(
             (
@@ -717,8 +701,11 @@ fn a_refresh_keeps_the_rows_counts_filter_and_busy_end_until_the_first_page_land
             before,
             "{flavour:?}"
         );
-        assert_eq!(board_view(&harness).bar.unwrap().filters.text, "issue 1");
-        assert_eq!(end_of(&harness), Some(pressed(2 * RUN)), "{flavour:?}");
+        assert_eq!(
+            board_view(&harness).bar.unwrap().filters.text.text,
+            "issue 1"
+        );
+        assert_eq!(end_of(&harness), Some(pressed(RUN)), "{flavour:?}");
         assert_eq!(
             board_sync(&harness),
             Some(Indicator::Refreshing),
@@ -726,7 +713,7 @@ fn a_refresh_keeps_the_rows_counts_filter_and_busy_end_until_the_first_page_land
         );
         load_more(&harness);
         harness.settle();
-        assert_eq!(flavour.pages(&fake), 21, "{flavour:?}");
+        assert_eq!(flavour.pages(&fake), sent + 1, "{flavour:?}");
         page.release();
         reach(&harness, Some(more(RUN)));
     }

@@ -481,13 +481,11 @@ impl BacklogResult {
         &'a self,
         moving: &[Moving<'a>],
         collapsed: Option<&BTreeSet<SectionKey>>,
-        visible: impl Fn(&IssueRow) -> bool,
         saving: impl Fn(&str) -> bool,
     ) -> Vec<DrawnKey<'a>> {
         if let BacklogLists::Kanban(held) = &self.lists {
             return held
                 .rows()
-                .filter(|row| visible(row))
                 .map(|row| DrawnKey {
                     key: &row.key,
                     section: SectionKey::Backlog,
@@ -500,16 +498,12 @@ impl BacklogResult {
         for section in self.sections() {
             let drawn = !collapsed.is_some_and(|held| held.contains(&section.key));
             let rows = section.rows_with(moving);
-            order.extend(
-                rows.into_iter()
-                    .filter(|row| visible(row))
-                    .map(|row| DrawnKey {
-                        key: &row.key,
-                        section: section.key,
-                        drawn,
-                        selectable: !is_done(row) && !saving(&row.key),
-                    }),
-            );
+            order.extend(rows.into_iter().map(|row| DrawnKey {
+                key: &row.key,
+                section: section.key,
+                drawn,
+                selectable: !is_done(row) && !saving(&row.key),
+            }));
         }
         order
     }
@@ -705,9 +699,11 @@ mod tests {
         };
         BoardQuery::Section {
             query: SectionQuery {
+                clauses: Vec::new(),
                 list,
                 project_key: "A".to_owned(),
             },
+            filter: crate::state::issue_filter::IssueFilter::default(),
         }
     }
 
@@ -977,11 +973,13 @@ mod tests {
     fn kanban_query(kind: BoardKind) -> BoardQuery {
         BoardQuery::Kanban {
             query: SectionQuery {
+                clauses: Vec::new(),
                 list: SectionList::Kanban(1),
                 project_key: "A".to_owned(),
             },
             status_ids: vec!["1".to_owned(), "2".to_owned()],
             kind,
+            filter: crate::state::issue_filter::IssueFilter::default(),
         }
     }
 
@@ -1296,12 +1294,7 @@ mod tests {
         ]);
         let folded = BTreeSet::from([SectionKey::Backlog]);
 
-        let order = held.drawn_order(
-            &[],
-            Some(&folded),
-            |row| row.key != "A-4",
-            |key| key == "A-1",
-        );
+        let order = held.drawn_order(&[], Some(&folded), |key| key == "A-1");
 
         let seen = flags(&order);
         assert_eq!(
@@ -1309,7 +1302,8 @@ mod tests {
             [
                 ("A-1", true, false),
                 ("A-2", true, false),
-                ("A-3", false, true)
+                ("A-3", false, true),
+                ("A-4", false, true)
             ]
         );
     }
@@ -1380,10 +1374,17 @@ mod tests {
             lists: BacklogLists::Kanban(Box::new(waiting(&["A-1", "A-2", "A-3"]))),
         };
 
-        let order = held.drawn_order(&[], None, |row| row.key != "A-3", |key| key == "A-2");
+        let order = held.drawn_order(&[], None, |key| key == "A-2");
 
         let seen = flags(&order);
-        assert_eq!(seen, [("A-1", true, true), ("A-2", true, false)]);
+        assert_eq!(
+            seen,
+            [
+                ("A-1", true, true),
+                ("A-2", true, false),
+                ("A-3", true, true)
+            ]
+        );
         assert_eq!(held.loaded_rows().len(), 3);
         assert_eq!(
             held.listed_any("A-3").map(|row| row.key.as_str()),

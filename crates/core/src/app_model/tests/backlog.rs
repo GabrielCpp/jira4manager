@@ -56,9 +56,11 @@ fn section_of(
     };
     let query = BoardQuery::Section {
         query: SectionQuery {
+            clauses: Vec::new(),
             list,
             project_key: "A".to_owned(),
         },
+        filter: crate::state::issue_filter::IssueFilter::default(),
     };
     Section::new(key, sprint, landed_list(query, rows, false))
 }

@@ -6,7 +6,7 @@ use gpui::{
 use gpui_component::input::InputState;
 use gpui_component::spinner::Spinner;
 use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
-use j4m_core::snapshot::{Indicator, Pill, ToggleView, ToolbarView};
+use j4m_core::snapshot::{FilterBarView, Indicator, Pill, ToggleView, ToolbarView};
 use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::count_tip::{CountControls, Opens, Query, count_anchor};
@@ -53,26 +53,28 @@ pub fn render(
     let bar = bar
         .child(div().flex_1())
         .child(indicator(toolbar.indicator, cx));
-    v_flex()
-        .gap_2()
-        .child(bar)
-        .child(filters(toolbar, pickers, inputs, handle, cx))
+    v_flex().gap_2().child(bar).child(filters(
+        &toolbar.filters,
+        pickers,
+        inputs,
+        Some(&toolbar.show_done),
+        (handle, cx),
+    ))
 }
 
-fn filters(
-    toolbar: &ToolbarView,
+pub fn filters(
+    view: &FilterBarView,
     pickers: PickerControls,
     inputs: Inputs,
-    handle: &Rc<CoreHandle>,
-    cx: &App,
+    show_done: Option<&ToggleView>,
+    (handle, cx): (&Rc<CoreHandle>, &App),
 ) -> impl IntoElement {
     let _scope = a11y::enter("issues-filters");
     let pill = |wanted: Pill| {
-        toolbar
-            .pills
+        view.pills
             .iter()
-            .find(|view| view.pill == wanted)
-            .map(|view| render_pill(view, handle, inputs.pills, cx))
+            .find(|held| held.pill == wanted)
+            .map(|held| render_pill(held, handle, inputs.pills, cx))
     };
     region("issues-filters", strings::FILTERS, Role::Group)
         .flex()
@@ -84,13 +86,13 @@ fn filters(
             "issues-filter-text",
             copy::SEARCH_ISSUES,
             inputs.text,
-            toolbar.text.enabled,
+            view.text.enabled,
         )))
-        .child(type_picker::render(&toolbar.types, pickers, handle, cx))
+        .child(type_picker::render(&view.types, pickers, handle, cx))
         .children(pill(Pill::Epic))
         .children(pill(Pill::Label))
         .child(assignee_picker::render(
-            &toolbar.assignee,
+            &view.assignee,
             inputs.people,
             pickers,
             handle,
@@ -98,11 +100,7 @@ fn filters(
         ))
         .children(pill(Pill::Priority))
         .children(pill(Pill::Status))
-        .child(show_done_toggle(
-            "issues-show-done",
-            &toolbar.show_done,
-            handle,
-        ))
+        .children(show_done.map(|toggle| show_done_toggle("issues-show-done", toggle, handle)))
 }
 
 pub fn show_done_toggle(id: &str, toggle: &ToggleView, handle: &Rc<CoreHandle>) -> Btn {

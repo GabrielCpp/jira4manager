@@ -30,25 +30,36 @@ pub fn render(
     handle: &Rc<CoreHandle>,
     cx: &App,
 ) -> impl IntoElement {
+    render_as(ID, Intent::TryFilterAgain, line, pending, handle, cx)
+}
+
+pub fn render_as(
+    prefix: &str,
+    again_intent: Intent,
+    line: &RefusedFilterView,
+    pending: &Pending,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
     let again = Rc::clone(pending);
     let source = line.source;
-    let mut retry = retry_button(ID, strings::TRY_AGAIN, Intent::TryFilterAgain, handle)
+    let mut retry = retry_button(prefix, strings::TRY_AGAIN, again_intent.clone(), handle)
         .disabled(!line.retry_enabled);
     if source == LineSource::People {
         let handle = Rc::clone(handle);
         retry = retry.on_click(move |_, _| {
             again.set(Some(FocusTarget::AssigneeButton));
-            handle.send(Intent::TryFilterAgain);
+            handle.send(again_intent.clone());
         });
     }
     let message = note(
-        &format!("{ID}-text-{}", line.announcement),
+        &format!("{prefix}-text-{}", line.announcement),
         Role::Label,
         &line.message,
     )
     .flex_1()
     .min_w_0();
-    banner_with(ID, &line.message, Role::Status, message, retry, cx)
+    banner_with(prefix, &line.message, Role::Status, message, retry, cx)
 }
 
 #[cfg(test)]

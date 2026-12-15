@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use jira_api::{JiraError, Person};
 
-use super::{AppModel, Cmd, Place};
+use super::board_filters::FilterScope;
+use super::{AppModel, Cmd};
 use crate::copy;
 use crate::snapshot::{AssigneePickerView, PeopleView, PickerTick, PillSearch};
 use crate::state::filter::contains_needle;
@@ -40,19 +41,19 @@ impl AppModel {
     }
 
     fn assignee_open(&self) -> bool {
-        self.filters.values.open == Some(Pill::Assignee)
+        self.filter_scope()
+            .is_some_and(|scope| self.filters_of(scope).values.open == Some(Pill::Assignee))
     }
 
-    pub(super) fn in_issues(&self) -> Option<String> {
-        if self.place != Place::Main || self.shown_memory().is_none() {
-            return None;
-        }
-        self.issues_project()
+    pub(super) fn in_scope(&self) -> Option<(FilterScope, String)> {
+        let scope = self.filter_scope()?;
+        Some((scope, self.scope_project(scope)?))
     }
 
-    fn open_assignee_list(&mut self, project: &str) -> Vec<Cmd> {
-        self.filters.types_open = false;
-        self.filters.values.open_list(Pill::Assignee);
+    fn open_assignee_list(&mut self, scope: FilterScope, project: &str) -> Vec<Cmd> {
+        let filters = self.filters_mut(scope);
+        filters.types_open = false;
+        filters.values.open_list(Pill::Assignee);
         if self.people.needs_read() {
             return self.start_people_read(project);
         }
@@ -70,51 +71,61 @@ impl AppModel {
     }
 
     pub(super) fn toggle_assignee_list(&mut self) -> Vec<Cmd> {
-        let Some(project) = self.in_issues() else {
+        let Some((scope, project)) = self.in_scope() else {
             return Vec::new();
         };
         if self.assignee_open() {
-            self.filters.values.close_list();
+            self.filters_mut(scope).values.close_list();
             return Vec::new();
         }
-        self.open_assignee_list(&project)
+        self.open_assignee_list(scope, &project)
     }
 
     pub(super) fn close_assignee_list(&mut self) -> Vec<Cmd> {
-        if self.assignee_open() {
-            self.filters.values.close_list();
+        if self.assignee_open()
+            && let Some(scope) = self.filter_scope()
+        {
+            self.filters_mut(scope).values.close_list();
         }
         Vec::new()
     }
 
     pub(super) fn find_person(&mut self, text: &str) -> Vec<Cmd> {
-        if self.assignee_open() {
-            self.filters.values.set_search(text);
+        if self.assignee_open()
+            && let Some(scope) = self.filter_scope()
+        {
+            self.filters_mut(scope).values.set_search(text);
         }
         Vec::new()
     }
 
     pub(super) fn tick_person(&mut self, id: &str) -> Vec<Cmd> {
-        let Some(project) = self.in_issues() else {
+        let Some((scope, _)) = self.in_scope() else {
             return Vec::new();
         };
-        let options = people_options(&self.people, self.filters.values.ticked(Pill::Assignee));
+        let ticked = self.filters_of(scope).values.ticked(Pill::Assignee);
+        let options = people_options(&self.people, ticked);
         let Some(key) = options.into_iter().find(|key| key.token() == id) else {
             return Vec::new();
         };
-        self.filters.values.toggle(Pill::Assignee, key);
-        self.start_pause(&project)
+        self.filters_mut(scope).values.toggle(Pill::Assignee, key);
+        self.start_filter_pause()
     }
 
     pub(super) fn clear_people(&mut self) -> Vec<Cmd> {
-        let Some(project) = self.in_issues() else {
+        let Some((scope, _)) = self.in_scope() else {
             return Vec::new();
         };
-        if self.filters.values.ticked(Pill::Assignee).is_empty() {
+        if self
+            .filters_of(scope)
+            .values
+            .ticked(Pill::Assignee)
+            .is_empty()
+        {
             return Vec::new();
         }
-        self.filters.values.clear_pill(Pill::Assignee);
-        self.send_now(&project)
+        self.filters_mut(scope).values.clear_pill(Pill::Assignee);
+        self.send_filter_now()
     }
 
     pub(super) fn people_read(
@@ -129,10 +140,11 @@ impl AppModel {
         }
         let refusal = match result {
             Ok(ReadAnswer::Listed(found)) => {
-                if self.people.arrived(generation, named(&found))
-                    && let Some(memory) = self.memories.get_mut(project)
-                {
-                    memory.lists.refused.clear(LineSource::People);
+                if self.people.arrived(generation, named(&found)) {
+                    self.board_filters.run.refused.clear(LineSource::People);
+                    if let Some(memory) = self.memories.get_mut(project) {
+                        memory.lists.run.refused.clear(LineSource::People);
+                    }
                 }
                 return Vec::new();
             }
@@ -140,31 +152,32 @@ impl AppModel {
             Err(error) => copy::people_refusal_line(&error),
         };
         if self.people.failed(generation, refusal.clone()) {
+            let scope = self.filter_scope().unwrap_or(FilterScope::Issues);
             if self.assignee_open() {
-                self.filters.values.close_list();
+                self.filters_mut(scope).values.close_list();
             }
-            if let Some(memory) = self.memories.get_mut(project) {
-                memory.lists.refused.raise(LineSource::People, refusal);
+            if let Some(run) = self.run_mut(scope) {
+                run.refused.raise(LineSource::People, refusal);
             }
         }
         Vec::new()
     }
 
     pub(super) fn try_people_again(&mut self) -> Vec<Cmd> {
-        let Some(project) = self.in_issues() else {
+        let Some((scope, project)) = self.in_scope() else {
             return Vec::new();
         };
         if self.people.loading() {
             return Vec::new();
         }
-        self.open_assignee_list(&project)
+        self.open_assignee_list(scope, &project)
     }
 
     pub(super) fn refresh_people(&mut self) -> Vec<Cmd> {
         if !self.people.refreshed() {
             return Vec::new();
         }
-        let Some(project) = self.issues_project() else {
+        let Some(project) = self.current.clone() else {
             return Vec::new();
         };
         self.start_people_read(&project)
@@ -174,8 +187,9 @@ impl AppModel {
         self.people.loading()
     }
 
-    pub(super) fn assignee_picker(&self, enabled: bool) -> AssigneePickerView {
-        let ticked = self.filters.values.ticked(Pill::Assignee);
+    pub(super) fn assignee_picker(&self, scope: FilterScope, enabled: bool) -> AssigneePickerView {
+        let values = &self.filters_of(scope).values;
+        let ticked = values.ticked(Pill::Assignee);
         let options = people_options(&self.people, ticked);
         let mut known = options.clone();
         for key in ticked {
@@ -191,10 +205,10 @@ impl AppModel {
             .collect();
         let shown: Vec<String> = chosen.iter().map(|key| caption(key, &names)).collect();
         let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
-        let list = if !enabled || !self.assignee_open() {
+        let list = if !enabled || values.open != Some(Pill::Assignee) {
             PeopleView::Closed
         } else if matches!(self.people, ReadList::Ready { .. }) {
-            let search = self.filters.values.search.clone();
+            let search = values.search.clone();
             let needle = search.trim().to_lowercase();
             let people = options
                 .iter()
@@ -211,7 +225,7 @@ impl AppModel {
                 search: PillSearch {
                     label: copy::pill_search(Pill::Assignee).to_owned(),
                     text: search,
-                    revision: self.filters.values.search_revision,
+                    revision: values.search_revision,
                 },
                 people,
             }

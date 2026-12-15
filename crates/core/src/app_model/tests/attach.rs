@@ -492,7 +492,7 @@ fn model_asks(model: &mut AppModel) -> Vec<Cmd> {
         list: ListId::AddExisting,
         generation: kept.shown.generation,
         asked: model.generation,
-        query: crate::app_model::PageQuery::Rows(kept.shown.query.clone()),
+        query: crate::app_model::PageQuery::Candidates(Box::new(kept.shown.query.clone())),
         token: Some("t8".to_owned()),
     }]
 }
