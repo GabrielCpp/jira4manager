@@ -32,8 +32,8 @@ pub use issues::{
 pub use machine_time::{MachineTime, budget_guard};
 pub use navigate::navigation_open;
 pub use stores::{
-    FakeCredentialStore, KeychainMode, MemoryConfig, StoreCall, StoreHold, StoreOp,
-    arranged_stores, remembered_boards,
+    FakeCredentialStore, KeychainMode, MemoryConfig, MemoryCopyFolder, StoreCall, StoreHold,
+    StoreOp, TEST_HOME, arranged_stores, remembered_boards,
 };
 
 pub const TEST_SITE: &str = "https://acme-labs.atlassian.net";

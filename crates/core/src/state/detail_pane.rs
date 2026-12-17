@@ -16,7 +16,7 @@ use crate::copy;
 
 pub const DESCRIPTION_ID: &str = "description";
 pub const PARENT_ID: &str = "parent";
-const UPDATED_ID: &str = "updated";
+pub const UPDATED_ID: &str = "updated";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneKind {

@@ -135,6 +135,7 @@ impl EpicsScreen {
         let closed = before.is_some_and(|before| {
             before.nav.is_some()
                 && after.nav.is_none()
+                && after.settings.is_none()
                 && shown_project(before) == shown_project(after)
         });
         if closed {
@@ -173,7 +174,7 @@ impl EpicsScreen {
             && (self.returning.is_some()
                 || self.held.is_some()
                 || create_due
-                || (covering && main.nav.is_some()))
+                || (covering && (main.nav.is_some() || main.settings.is_some())))
     }
 
     fn settle_after_create<T: 'static>(

@@ -7,8 +7,8 @@ use jira_api::local_jira::FakeJira;
 use jira_api::{Credentials, JiraApi, LoopbackHttp, Queued, Site};
 
 use super::{
-    FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig, StoreHold, StoreOp, TEST_EMAIL,
-    TEST_SITE, TEST_TOKEN, arranged_stores,
+    FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig, MemoryCopyFolder, StoreHold,
+    StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, arranged_stores,
 };
 use crate::config::{DebugOverrides, DebugSession};
 use crate::config_store::Config;
@@ -197,6 +197,7 @@ impl HarnessBuilder {
             self.jira,
             keychain,
             config,
+            Arc::new(MemoryCopyFolder::new()),
             Arc::new(ManualClock::new()),
             Arc::new(connector),
             self.debug,
@@ -210,6 +211,7 @@ impl HarnessBuilder {
 pub fn start_core(
     keychain: &Arc<FakeCredentialStore>,
     config: &Arc<MemoryConfig>,
+    folder: &Arc<MemoryCopyFolder>,
     clock: &Arc<ManualClock>,
     connector: &Arc<FakeConnector>,
     debug: Option<DebugSession>,
@@ -218,10 +220,12 @@ pub fn start_core(
         connector: connector.clone(),
         credentials: keychain.clone(),
         config: config.clone(),
+        copy_folder: folder.clone(),
         clock: clock.clone(),
         overrides: DebugOverrides {
             session: debug,
             config_dir: None,
+            folder_picker: None,
         },
     })
 }
@@ -230,11 +234,12 @@ fn launch(
     jira: FakeJira,
     keychain: Arc<FakeCredentialStore>,
     config: Arc<MemoryConfig>,
+    folder: Arc<MemoryCopyFolder>,
     clock: Arc<ManualClock>,
     connector: Arc<FakeConnector>,
     debug: Option<DebugSession>,
 ) -> CoreHarness {
-    let handle = start_core(&keychain, &config, &clock, &connector, debug);
+    let handle = start_core(&keychain, &config, &folder, &clock, &connector, debug);
     let events = handle.events();
     let snapshots = handle.snapshots();
     let harness = CoreHarness {
@@ -242,6 +247,7 @@ fn launch(
         jira,
         keychain,
         config,
+        folder,
         clock,
         connector,
         holds: Vec::new(),
@@ -257,6 +263,7 @@ pub struct CoreHarness {
     pub jira: FakeJira,
     pub keychain: Arc<FakeCredentialStore>,
     pub config: Arc<MemoryConfig>,
+    pub folder: Arc<MemoryCopyFolder>,
     pub clock: Arc<ManualClock>,
     pub connector: Arc<FakeConnector>,
     holds: Vec<StoreHold>,
@@ -288,12 +295,13 @@ impl CoreHarness {
             jira,
             keychain,
             config,
+            folder,
             clock,
             connector,
             ..
         } = self;
         drop(handle);
-        launch(jira, keychain, config, clock, connector, None)
+        launch(jira, keychain, config, folder, clock, connector, None)
     }
 
     pub fn release_keychain(&mut self) {
@@ -335,7 +343,8 @@ impl CoreHarness {
         while quiet < 20 && Instant::now() < deadline {
             sleep(Duration::from_millis(3));
             let now = self.handle.revision();
-            let held = self.keychain.held_calls() + self.config.held_calls();
+            let held =
+                self.keychain.held_calls() + self.config.held_calls() + self.folder.held_calls();
             if now == last && self.handle.waits_only_on(held) {
                 quiet += 1;
             } else {

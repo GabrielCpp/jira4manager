@@ -38,6 +38,7 @@ mod create_values;
 mod epic_edit;
 mod go_to_issue;
 mod issue_lists;
+mod jira_times;
 mod kanban_backlog;
 mod members;
 mod properties;
@@ -1187,12 +1188,14 @@ fn only_commands_that_reach_jira_report_it() {
         Cmd::ReadToken,
         Cmd::SaveSignIn {
             credentials: credentials(),
+            copy_folder: None,
         },
         Cmd::SaveConfig(Config {
             site: "acme.atlassian.net".to_string(),
             email: "me@example.com".to_string(),
             last_project: None,
             last_view: None,
+            copy_folder: None,
             boards: std::collections::BTreeMap::new(),
         }),
         Cmd::DeleteToken {

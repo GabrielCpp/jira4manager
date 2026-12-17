@@ -9,7 +9,7 @@ pub use crate::state::value_filters::{Picks, ValueFilters, ValueKey};
 
 const ORDER: &str = "ORDER BY priority DESC, updated DESC";
 const NEWEST: &str = "ORDER BY updated DESC";
-const BOARD_ORDER: &str = "ORDER BY Rank ASC";
+const RANK_ORDER: &str = "ORDER BY Rank ASC";
 const DONE_OFF: &str = "statusCategory != Done";
 const DONE_ON: &str = "(statusCategory != Done OR (statusCategory = Done AND updated >= -30d))";
 const DONE_RECENT: &str = "statusCategory = Done AND updated >= -30d";
@@ -154,7 +154,15 @@ pub fn board_echo(
     clauses.push(type_clause(type_names));
     clauses.extend(value_clauses(&filter.picks));
     clauses.extend(filter.text.as_ref().map(SearchText::clause));
-    format!("{} {BOARD_ORDER}", clauses.join(" AND "))
+    format!("{} {RANK_ORDER}", clauses.join(" AND "))
+}
+
+#[must_use]
+pub fn ranked_epics(project: &str, type_ids: &[String]) -> String {
+    format!(
+        "project = {project} AND issuetype in ({}) {RANK_ORDER}",
+        type_ids.join(", ")
+    )
 }
 
 #[must_use]
@@ -404,6 +412,14 @@ mod tests {
         assert_eq!(
             board_echo("CASE1", None, &["Bug"], &IssueFilter::default()),
             "project = CASE1 AND issuetype = \"Bug\" ORDER BY Rank ASC"
+        );
+    }
+
+    #[test]
+    fn the_copy_asks_for_the_epics_in_rank_order() {
+        assert_eq!(
+            ranked_epics("CASE", &scope()),
+            "project = CASE AND issuetype in (10001, 10002) ORDER BY Rank ASC"
         );
     }
 

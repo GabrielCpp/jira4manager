@@ -290,7 +290,7 @@ impl AppModel {
 
     fn store_backlog(&mut self, project: &str, answer: BacklogAnswer, viewed: bool) -> Vec<Cmd> {
         let line = answer.line.clone();
-        let mut cmds = self.start_section_lists(project, answer);
+        let (mut cmds, rereads_kanban) = self.start_section_lists(project, answer);
         if !viewed {
             return cmds;
         }
@@ -298,9 +298,13 @@ impl AppModel {
             return cmds;
         };
         let memory = self.board_memories.entry(project.to_owned()).or_default();
+        let failure = match &mut load.backlog.state {
+            BoardState::Shown { failure, .. } => failure.take().filter(|_| !rereads_kanban),
+            BoardState::FirstLoad | BoardState::Failed(_) => None,
+        };
         load.backlog.state = BoardState::Shown {
             refreshing: false,
-            failure: None,
+            failure,
         };
         load.shown = Some(line);
         if let Some(listed) = load.backlog.pending_list.take() {

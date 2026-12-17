@@ -32,6 +32,7 @@ const LITE_LINE: &str = "Jira board MULTI lite \u{b7} Kanban";
 
 fn remembering(boards: &[(&str, u64)]) -> Config {
     Config {
+        copy_folder: None,
         boards: remembered_boards(boards),
         ..saved_config(None)
     }
@@ -49,6 +50,7 @@ fn stored_boards(harness: &CoreHarness) -> BTreeMap<String, u64> {
 
 fn on_multi(entries: &[(&str, u64)]) -> Config {
     Config {
+        copy_folder: None,
         boards: remembering(entries).boards,
         ..saved_config(Some("MULTI"))
     }

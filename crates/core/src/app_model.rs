@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use adf::is_web_address;
@@ -13,6 +14,7 @@ use crate::check::CheckFailure;
 use crate::config::DebugSession;
 use crate::config_store::{Config, ConfigError, SaveFailure, View};
 use crate::copy::{self, Messages};
+use crate::copy_folder::{CopyFile, Verdict};
 use crate::credential_store::KeychainError;
 use crate::jql::{ListQuery, PaletteQuery};
 use crate::snapshot::{
@@ -40,6 +42,7 @@ use crate::state::issue_list::{
     ASSIGNEE_ID, IssueList, IssuesLoad, PRIORITY_ID, ProjectMemory, RowPatch, RowValue,
 };
 use crate::state::issue_values::{IssueValues, OfferedValue};
+use crate::state::kept_copy::{KeptCopy, OwedIndex};
 use crate::state::left_saves::LeftSaves;
 use crate::state::membership::ParentMove;
 use crate::state::message::{Messages as Toasts, Timer, Toast};
@@ -56,6 +59,7 @@ use crate::state::property_edit::PropertySave;
 use crate::state::read_list::ReadAnswer;
 use crate::state::selection::Selection;
 use crate::state::session::{Form, Mark, Session};
+use crate::state::settings::SettingsPane;
 use crate::state::status_change::Change;
 use crate::state::title_save::{Kept, TitleSave};
 use crate::state::value_filters::Pill;
@@ -119,6 +123,19 @@ pub enum NewRow {
 
 pub enum Msg {
     Boot,
+    FolderJudged {
+        epoch: u64,
+        folder: PathBuf,
+        verdict: Verdict,
+    },
+    CopyWritten {
+        serial: u64,
+    },
+    EpicsRanked {
+        epoch: u64,
+        serial: u64,
+        result: Result<Vec<String>, JiraError>,
+    },
     Intent(Intent),
     ConfigLoaded(Result<Option<Config>, ConfigError>),
     TokenRead(Result<Option<Token>, KeychainError>),
@@ -525,6 +542,11 @@ impl Msg {
             epoch,
             result: Err(error),
         }
+        | Self::EpicsRanked {
+            epoch,
+            result: Err(error),
+            ..
+        }
         | Self::IssuesOpened {
             epoch,
             result: Err(error),
@@ -620,6 +642,7 @@ impl Msg {
             | Self::PropertyRead { .. }
             | Self::IssuesMoved { .. }
             | Self::EpicsOpened { .. }
+            | Self::EpicsRanked { .. }
             | Self::ProgressCounted { .. }
             | Self::NewRowRead { .. }
             | Self::IssueLookedUp { .. }
@@ -663,6 +686,8 @@ impl Msg {
             | Self::TokenRead(_)
             | Self::AccountChecked { .. }
             | Self::SignInSaved(_)
+            | Self::FolderJudged { .. }
+            | Self::CopyWritten { .. }
             | Self::TokenDeleted { .. }
             | Self::EpicTypesRead { .. }
             | Self::BoardListed { .. }
@@ -692,6 +717,7 @@ pub enum Cmd {
     },
     SaveSignIn {
         credentials: Credentials,
+        copy_folder: Option<PathBuf>,
     },
     SaveConfig(Config),
     DeleteToken {
@@ -779,6 +805,24 @@ pub enum Cmd {
     },
     OpenUrl(String),
     Notify(CoreEvent),
+    JudgeFolder {
+        epoch: u64,
+        folder: PathBuf,
+        site: String,
+    },
+    WriteCopy {
+        serial: u64,
+        folder: PathBuf,
+        site: String,
+        files: Vec<CopyFile>,
+    },
+    RankEpics {
+        epoch: u64,
+        serial: u64,
+        project: String,
+        type_ids: Vec<String>,
+        keys: Vec<String>,
+    },
     LoadCreateTypes {
         epoch: u64,
         project: String,
@@ -966,7 +1010,10 @@ impl Cmd {
             | Self::ReadMembership { .. }
             | Self::ClearParent { .. }
             | Self::ReadRemoval { .. } => true,
-            Self::LoadConfig
+            Self::JudgeFolder { .. }
+            | Self::WriteCopy { .. }
+            | Self::RankEpics { .. }
+            | Self::LoadConfig
             | Self::ReadToken
             | Self::SaveSignIn { .. }
             | Self::SaveConfig(_)
@@ -1049,6 +1096,7 @@ pub struct AppModel {
     selection: Selection,
     title_saves: InFlight<TitleSave>,
     kept: HashMap<String, Vec<Kept>>,
+    jira_times: HashMap<String, String>,
     opened_epics: HashSet<String>,
     save_starts: HashMap<SaveKey, u64>,
     title_revision: u64,
@@ -1069,6 +1117,13 @@ pub struct AppModel {
     kept_screens: KeptScreens,
     pending_pick: Option<PendingPick>,
     status_asks: u64,
+    settings: Option<SettingsPane>,
+    settings_serial: u64,
+    settings_return: u64,
+    kept_copy: KeptCopy,
+    copy_serial: u64,
+    owed_index: Option<OwedIndex>,
+    home: Option<PathBuf>,
 }
 
 impl AppModel {
@@ -1124,6 +1179,7 @@ impl AppModel {
             selection: Selection::default(),
             title_saves: InFlight::default(),
             kept: HashMap::new(),
+            jira_times: HashMap::new(),
             opened_epics: HashSet::new(),
             save_starts: HashMap::new(),
             title_revision: 0,
@@ -1144,6 +1200,13 @@ impl AppModel {
             kept_screens: KeptScreens::default(),
             pending_pick: None,
             status_asks: 0,
+            settings: None,
+            settings_serial: 0,
+            settings_return: 0,
+            kept_copy: KeptCopy::default(),
+            copy_serial: 0,
+            owed_index: None,
+            home: None,
         }
     }
 
@@ -1158,7 +1221,9 @@ impl AppModel {
     pub fn update(&mut self, msg: Msg) -> Vec<Cmd> {
         let was_main = self.place == Place::Main;
         let epic_in_sight = self.selected_epic_in_sight();
+        let shown = self.shown_place();
         let mut cmds = self.apply(msg);
+        self.settle_settings(&shown);
         cmds.extend(self.start_pending_lookup());
         self.settle_board_filters();
         self.settle_tab_run();
@@ -1176,6 +1241,7 @@ impl AppModel {
             self.pending_pick = None;
             cmds.push(Cmd::StopIssues { keep: Vec::new() });
             cmds.extend(Self::epic_stops());
+            self.settings = None;
         }
         cmds
     }
@@ -1183,16 +1249,22 @@ impl AppModel {
     #[allow(clippy::too_many_lines)]
     fn apply(&mut self, msg: Msg) -> Vec<Cmd> {
         if let Some(epoch) = msg.rejected_epoch() {
-            if !self.in_main(epoch) {
-                return Vec::new();
+            let mut cmds = if self.in_main(epoch) {
+                let token = self
+                    .session
+                    .as_ref()
+                    .filter(|session| session.persist)
+                    .map(|session| session.token.clone());
+                self.revoke(token)
+            } else {
+                Vec::new()
+            };
+            if let Msg::EpicsRanked { serial, result, .. } = msg {
+                cmds.extend(self.epics_ranked(serial, result));
             }
-            let token = self
-                .session
-                .as_ref()
-                .filter(|session| session.persist)
-                .map(|session| session.token.clone());
-            return self.revoke(token);
+            return cmds;
         }
+        self.learn_jira_times(&msg);
         match msg {
             Msg::Boot => self.boot(),
             Msg::Intent(intent) => self.intent(intent),
@@ -1206,6 +1278,9 @@ impl AppModel {
                 result,
             } => self.token_deleted(epoch, reason, result),
             Msg::Timer { generation } => self.timer_fired(generation),
+            answer @ (Msg::FolderJudged { .. }
+            | Msg::CopyWritten { .. }
+            | Msg::EpicsRanked { .. }) => self.copy_answered(answer),
             Msg::ProjectsLoaded { epoch, result } => self.projects_loaded(epoch, result),
             Msg::IssuesOpened {
                 epoch,
@@ -1453,6 +1528,7 @@ impl AppModel {
         self.held_epics.clear();
         self.create_return = None;
         self.nav = None;
+        self.settings = None;
     }
 
     fn open_sign_in(&mut self, error: Option<String>, mark: Mark) {
@@ -1482,6 +1558,7 @@ impl AppModel {
         self.parent_moves.clear();
         self.child_focus = None;
         self.kept.clear();
+        self.jira_times.clear();
         self.opened_epics.clear();
         self.save_starts.clear();
         self.left.clear();
@@ -1523,6 +1600,7 @@ impl AppModel {
     fn enter_main(&mut self, site: Site, email: String, persist: bool, token: Token) {
         self.place = Place::Main;
         self.signing_out = false;
+        self.kept_copy.signed_in(site.as_str());
         self.session = Some(Session {
             site,
             email,
@@ -1543,6 +1621,12 @@ impl AppModel {
                 self.form.site = Site::parse(&config.site, self.loopback)
                     .map_or_else(|_| config.site.clone(), |site| site.field_form());
                 self.form.email.clone_from(&config.email);
+                if let Some(folder) = &config.copy_folder {
+                    self.kept_copy = KeptCopy::On {
+                        folder: folder.clone(),
+                        site: config.site.clone(),
+                    };
+                }
                 self.saved = Some(config);
                 vec![Cmd::ReadToken]
             }
@@ -1610,8 +1694,10 @@ impl AppModel {
                     return Vec::new();
                 };
                 pending.display_name = Some(me.display_name);
+                let credentials = pending.credentials.clone();
                 vec![Cmd::SaveSignIn {
-                    credentials: pending.credentials.clone(),
+                    copy_folder: self.kept_copy.folder_for(credentials.site.as_str()),
+                    credentials,
                 }]
             }
             Err(error) => {
@@ -1848,6 +1934,11 @@ impl AppModel {
             | Intent::RetryCreateRead
             | Intent::OpenCreated { .. }) => self.create_intent(intent),
             intent @ (Intent::SignOut | Intent::Palette(_)) => self.window_intent(intent),
+            intent @ (Intent::OpenSettings
+            | Intent::CloseSettings
+            | Intent::PressKeepCopy
+            | Intent::ChooseFolder
+            | Intent::FolderPicked { .. }) => self.settings_intent(intent),
         }
     }
 
@@ -2011,16 +2102,22 @@ impl AppModel {
     }
 
     fn persist_choice(&self, project: &str) -> Vec<Cmd> {
-        match &self.session {
-            Some(session) if session.persist => vec![Cmd::SaveConfig(Config {
-                site: session.site.as_str().to_string(),
-                email: session.email.clone(),
-                last_project: Some(project.to_string()),
-                last_view: Some(View::Issues),
-                boards: self.board_choices.clone(),
-            })],
-            _ => Vec::new(),
-        }
+        self.saved_config(Some(project.to_string()))
+            .map(Cmd::SaveConfig)
+            .into_iter()
+            .collect()
+    }
+
+    fn saved_config(&self, last_project: Option<String>) -> Option<Config> {
+        let session = self.session.as_ref().filter(|session| session.persist)?;
+        Some(Config {
+            site: session.site.as_str().to_string(),
+            email: session.email.clone(),
+            last_project,
+            last_view: Some(View::Issues),
+            copy_folder: self.kept_copy.folder_for(session.site.as_str()),
+            boards: self.board_choices.clone(),
+        })
     }
 
     fn without_token(&self, line: String) -> String {
@@ -2553,6 +2650,8 @@ impl AppModel {
                 .map(|load| self.backlog_view(load)),
             create: self.create.as_ref().map(Self::create_view),
             create_return: self.create_return.clone(),
+            settings: self.settings_view(),
+            settings_return: self.settings_return,
             signing_out: self.signing_out,
             nav,
             palette: None,
@@ -2660,6 +2759,8 @@ mod go_to_issue;
 mod issue_list;
 mod issue_lists;
 mod issue_values;
+mod jira_time;
+mod kept_copy;
 mod list_end;
 mod membership;
 mod navigate;
@@ -2671,6 +2772,7 @@ mod properties;
 mod property_edit;
 mod remove;
 mod selection;
+mod settings;
 mod sprint_move;
 mod title;
 

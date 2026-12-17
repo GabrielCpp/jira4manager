@@ -546,7 +546,11 @@ impl AppModel {
         cmds
     }
 
-    pub(super) fn start_section_lists(&mut self, project: &str, answer: BacklogAnswer) -> Vec<Cmd> {
+    pub(super) fn start_section_lists(
+        &mut self,
+        project: &str,
+        answer: BacklogAnswer,
+    ) -> (Vec<Cmd>, bool) {
         let BacklogAnswer {
             line,
             active,
@@ -591,6 +595,7 @@ impl AppModel {
         );
         self.generation = counter;
         let Reads { asked, stopped, .. } = reads;
+        let rereads_kanban = asked.iter().any(|(list, _)| *list == ListId::KanbanBacklog);
         let mut cmds: Vec<Cmd> = stopped
             .into_iter()
             .map(|list| Cmd::StopList { list })
@@ -600,7 +605,7 @@ impl AppModel {
                 .into_iter()
                 .flat_map(|(list, asks)| self.board_cmds(project, board, list, asks)),
         );
-        cmds
+        (cmds, rereads_kanban)
     }
 }
 

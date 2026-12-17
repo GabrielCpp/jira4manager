@@ -2,6 +2,7 @@ use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::hash::BuildHasher;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -26,8 +27,9 @@ use crate::clock::Clock;
 use crate::config::DebugOverrides;
 use crate::config_store::{Config, ConfigError, ConfigStore, SaveFailure};
 use crate::copy::NO_ANSWER_TIME;
+use crate::copy_folder::{CopyFolder, Verdict};
 use crate::credential_store::{CredentialStore, KeychainError};
-use crate::jql::{ListQuery, PaletteQuery};
+use crate::jql::{ListQuery, PaletteQuery, ranked_epics};
 use crate::ports::JiraConnector;
 use crate::snapshot::{CoreEvent, Intent, ListId, Snapshot};
 use crate::state::backlog::{BacklogAnswer, HeadLists, section_heads};
@@ -57,6 +59,7 @@ pub struct Ports {
     pub connector: Arc<dyn JiraConnector>,
     pub credentials: Arc<dyn CredentialStore>,
     pub config: Arc<dyn ConfigStore>,
+    pub copy_folder: Arc<dyn CopyFolder>,
     pub clock: Arc<dyn Clock>,
     pub overrides: DebugOverrides,
 }
@@ -132,6 +135,8 @@ const SPRINT_PAGES: usize = 20;
 const LABEL_PAGES: usize = 100;
 const PEOPLE_PAGES: usize = 400;
 const VALUE_PAGES: usize = 400;
+const RANK_FIELDS: [&str; 1] = ["status"];
+const RANK_PAGE_SIZE: u32 = 1000;
 const KEYLESS: &str = "keyless:";
 
 #[derive(Debug, Clone, Copy)]
@@ -225,6 +230,7 @@ impl Core {
         let (event_tx, events) = async_channel::unbounded();
         let mut model = AppModel::new(ports.overrides.session.clone());
         model.set_zone(Zone::of(Arc::clone(&ports.clock)));
+        model.set_home(ports.copy_folder.home());
         let latest = Arc::new(Mutex::new(model.snapshot()));
         let revision = Arc::new(AtomicU64::new(0));
         let outstanding = Arc::new(AtomicU64::new(0));
@@ -517,7 +523,10 @@ impl Executor {
                 credentials,
                 origin,
             } => self.check_account(&credentials, origin).await,
-            Cmd::SaveSignIn { credentials } => self.save_sign_in(credentials).await,
+            Cmd::SaveSignIn {
+                credentials,
+                copy_folder,
+            } => self.save_sign_in(credentials, copy_folder).await,
             Cmd::DeleteToken {
                 epoch,
                 reason,
@@ -555,8 +564,93 @@ impl Executor {
             Cmd::Notify(event) => {
                 let _ = self.events.try_send(event);
             }
+            other => self.execute_copy(other).await,
+        }
+    }
+
+    async fn execute_copy(&self, cmd: Cmd) {
+        match cmd {
+            Cmd::JudgeFolder {
+                epoch,
+                folder,
+                site,
+            } => {
+                let port = Arc::clone(&self.ports.copy_folder);
+                let judged = folder.clone();
+                let verdict = self
+                    .blocking(move || port.judge(&judged, &site))
+                    .await
+                    .unwrap_or(Verdict::Refused);
+                self.send(Msg::FolderJudged {
+                    epoch,
+                    folder,
+                    verdict,
+                });
+            }
+            Cmd::WriteCopy {
+                serial,
+                folder,
+                site,
+                files,
+            } => {
+                let port = Arc::clone(&self.ports.copy_folder);
+                let written = self
+                    .blocking(move || port.write(&folder, &site, &files))
+                    .await;
+                match written {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => tracing::warn!(%error, "the copy was not written whole"),
+                    Err(error) => tracing::warn!(%error, "the copy was not written"),
+                }
+                self.send(Msg::CopyWritten { serial });
+            }
+            Cmd::RankEpics {
+                epoch,
+                serial,
+                project,
+                type_ids,
+                keys,
+            } => {
+                let result = self.rank_epics(&project, &type_ids, keys).await;
+                self.send(Msg::EpicsRanked {
+                    epoch,
+                    serial,
+                    result,
+                });
+            }
             other => self.execute_pane(other).await,
         }
+    }
+
+    async fn rank_epics(
+        &self,
+        project: &str,
+        type_ids: &[String],
+        keys: Vec<String>,
+    ) -> Result<Vec<String>, JiraError> {
+        let api = self.api()?;
+        let jql = ranked_epics(project, type_ids);
+        let mut wanted: HashSet<String> = keys.into_iter().collect();
+        let mut ranks = Vec::with_capacity(wanted.len());
+        let mut token: Option<String> = None;
+        for _ in 0..VALUE_PAGES {
+            let page = self
+                .with_wait(Backoff::AsAsked, || {
+                    api.search_jql(&jql, &RANK_FIELDS, RANK_PAGE_SIZE, token.as_deref())
+                })
+                .await?;
+            let (rows, next) = token_page(page);
+            ranks.extend(
+                rows.into_iter()
+                    .filter(|row| wanted.remove(&row.key))
+                    .map(|row| row.key),
+            );
+            if wanted.is_empty() || next.is_none() {
+                break;
+            }
+            token = next;
+        }
+        Ok(ranks)
     }
 
     async fn execute_pane(&self, cmd: Cmd) {
@@ -1446,7 +1540,7 @@ impl Executor {
         self.send(Msg::TokenRead(result));
     }
 
-    async fn save_sign_in(&self, credentials: jira_api::Credentials) {
+    async fn save_sign_in(&self, credentials: jira_api::Credentials, copy_folder: Option<PathBuf>) {
         let store = Arc::clone(&self.ports.credentials);
         let config = Arc::clone(&self.ports.config);
         let result = self
@@ -1460,6 +1554,7 @@ impl Executor {
                     email: credentials.email.clone(),
                     last_project: None,
                     last_view: None,
+                    copy_folder,
                     boards: BTreeMap::new(),
                 });
                 if saved.is_err() {
@@ -2405,6 +2500,7 @@ mod tests {
             email: String::new(),
             last_project: None,
             last_view: None,
+            copy_folder: None,
             boards: BTreeMap::from([("MULTI".to_owned(), board)]),
         }
     }

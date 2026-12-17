@@ -32,6 +32,7 @@ The runner holds each one as `Arc<dyn _>`.
 | `ConfigStore` | Reads and writes the config file. |
 | `Clock` | Supplies time and timers. |
 | `JiraConnector` | Builds a `JiraApi` for a site and credentials. |
+| `CopyFolder` | Judges the folder of the kept copy and writes its files. |
 
 Fakes for the ports live behind the feature `test-support` of core.
 
@@ -299,7 +300,7 @@ The saving mark shows on each moving issue's row and pane.
 
 One slot shows one toast.
 The slot floats at the bottom centre of the window, above an open dialog, and moves nothing under it.
-A failure is a refused, failed or unconfirmed save, status change or move, a refused attach, a screen-blocked change, a browser that cannot open and a keychain removal that failed.
+A failure is a refused, failed or unconfirmed save, status change or move, a refused attach, a screen-blocked change, a browser that cannot open, a keychain removal that failed and a copy index whose Rank order could not be read.
 A confirmation is a confirmed move, and a notice is signed in, signed out, created or an attach that Jira took, confirmed or not.
 A new toast replaces a visible confirmation or notice at once.
 Under a visible failure a confirmation is dropped, and a notice or a failure waits in arrival order.
@@ -327,6 +328,21 @@ A row drops the age below 900 px, the labels below 800 px, the epic below 700 px
 Key, status, summary and assignee always show, the summary ends in an ellipsis, and no row wraps.
 A pane narrower than 620 px stacks its properties under its content.
 A resize sends no request, and a focused control that moves keeps the focus.
+Settings takes the detail pane's place with the same widths, and it holds the focus while it covers the view.
+
+## Kept copy
+
+The Settings switch keeps a copy of the epics as files in a folder the person picks.
+Core asks the app for the folder with `CoreEvent::PickFolder`, and `folder_picker::FolderPicker` answers it.
+Three commands do the work.
+`Cmd::JudgeFolder` accepts an empty folder, or one that holds only the copy's own files for this site.
+`Cmd::WriteCopy` writes files through `CopyFolder`, each to a temporary sibling that it then renames.
+It leaves a file of anyone else as it is.
+`Cmd::RankEpics` reads the epics on screen in Jira's Rank order.
+An accepted folder saves the setting first and then writes one `epics/<key>/epic.md` for each epic on screen.
+`epics/index.md` is written last, after those files and the Rank read.
+When the Rank read fails, the index keeps the order on screen and a toast says it does not follow Jira's Rank order.
+Signing out lets a Rank read in flight finish, so `Cmd::RankEpics` is not one of the reads the end of the session aborts.
 
 ## Epics
 

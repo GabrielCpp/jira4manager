@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::config::DebugOverrides;
-use crate::config_store::{Config, ConfigError, ConfigStore, View};
+use crate::config_store::{Config, ConfigError, ConfigStore, StoredFolder, View};
 
 const FILE_NAME: &str = "config.toml";
 
@@ -71,6 +71,18 @@ fn filled(text: Option<String>) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
+fn folder_of(table: &toml::Table) -> Result<Option<PathBuf>, ConfigError> {
+    let Some(value) = table.get("copy_folder") else {
+        return Ok(None);
+    };
+    let folder = value
+        .clone()
+        .try_into::<StoredFolder>()
+        .map(PathBuf::from)
+        .map_err(|_| ConfigError::Unreadable("copy_folder is not a path".to_owned()))?;
+    Ok(Some(folder).filter(|folder| !folder.as_os_str().is_empty()))
+}
+
 fn boards_of(table: &toml::Table) -> Result<BTreeMap<String, u64>, ConfigError> {
     let entries = match table.get("boards") {
         None => return Ok(BTreeMap::new()),
@@ -105,6 +117,7 @@ fn classify(table: &toml::Table) -> Result<Option<Config>, ConfigError> {
             ));
         }
     }
+    let copy_folder = folder_of(table)?;
     let boards = boards_of(table)?;
     let last_view = match table.get("last_view") {
         None => None,
@@ -121,6 +134,7 @@ fn classify(table: &toml::Table) -> Result<Option<Config>, ConfigError> {
             email,
             last_project,
             last_view,
+            copy_folder,
             boards,
         }),
         _ => None,

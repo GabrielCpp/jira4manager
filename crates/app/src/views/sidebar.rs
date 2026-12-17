@@ -14,6 +14,8 @@ pub const WIDTH: f32 = 240.;
 
 pub type Chosen = Rc<dyn Fn(&mut Window, &mut App)>;
 
+pub const SETTINGS_ID: &str = "settings";
+
 #[derive(Debug, Default)]
 pub struct Drawer {
     shown: bool,
@@ -58,6 +60,11 @@ impl Drawer {
         self.focus_due = self.shown;
     }
 
+    pub fn show_again(&mut self) {
+        self.shown = true;
+        self.focus_due = false;
+    }
+
     pub fn hide(&mut self) {
         self.shown = false;
         self.focus_due = false;
@@ -75,6 +82,15 @@ impl Drawer {
         };
         if moved {
             self.hide();
+        }
+        let (Some(before), Some(after)) = (before, after) else {
+            return;
+        };
+        if before.settings.is_none() && after.settings.is_some() {
+            self.hide();
+        }
+        if after.settings_return != before.settings_return {
+            self.show_again();
         }
     }
 
@@ -95,6 +111,7 @@ pub struct Sidebar<'a> {
     pub projects: &'a ProjectsView,
     pub view: ViewKind,
     pub signing_out: bool,
+    pub settings_open: bool,
     pub chosen: Option<Chosen>,
 }
 
@@ -156,6 +173,7 @@ pub fn render(sidebar: Sidebar, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoE
         projects,
         view,
         signing_out,
+        settings_open,
         chosen,
     } = sidebar;
     let _scope = a11y::enter("sidebar");
@@ -235,6 +253,11 @@ pub fn render(sidebar: Sidebar, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoE
         .child(div().text_sm().child(strings::PROJECTS))
         .child(region("sidebar-list", strings::PROJECTS, Role::Navigation).child(list))
         .child(div().flex_1())
+        .child(
+            button(SETTINGS_ID, strings::SETTINGS)
+                .expanded(settings_open)
+                .on_click(choose(handle, chosen.as_ref(), Intent::OpenSettings)),
+        )
         .child(
             button("sign-out", strings::SIGN_OUT)
                 .label(if signing_out {

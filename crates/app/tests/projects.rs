@@ -207,7 +207,10 @@ fn projects_loading_shows_progress_in_both_places_and_keeps_input_live(cx: &mut 
     ui.sign_in();
     loading_everywhere(&mut ui);
     assert!(!ui.has("issue-list"));
-    assert_eq!(ui.tab_stops(1), [Some("sign-out".to_string())]);
+    assert_eq!(
+        ui.tab_stops(2),
+        [Some("settings".to_string()), Some("sign-out".to_string())]
+    );
     held.release();
     ui.settle();
 }
@@ -412,7 +415,8 @@ fn projects_only_the_current_row_holds_view_entries_and_a_row_switches_the_proje
     );
     for (id, _) in &nodes {
         assert!(
-            id.starts_with("project-") || ["sidebar-list", "sign-out"].contains(&id.as_str()),
+            id.starts_with("project-")
+                || ["sidebar-list", "settings", "sign-out"].contains(&id.as_str()),
             "unexpected node {id}"
         );
     }

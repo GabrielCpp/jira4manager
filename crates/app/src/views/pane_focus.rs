@@ -1,6 +1,7 @@
 use gpui::{Context, FocusHandle, ListState, Window};
 use j4m_core::snapshot::{
-    BacklogView, BoardView, MainView, NavView, PaneBody, PaneView, SUMMARY_TARGET, ViewKind,
+    BacklogView, BoardView, MainView, NavView, PaneBody, PaneView, SUMMARY_TARGET, SettingsTarget,
+    ViewKind,
 };
 
 use crate::a11y;
@@ -10,13 +11,14 @@ use crate::views::header::MENU_ID;
 use crate::views::layout::Band;
 use crate::views::list_end;
 use crate::views::windowed;
+use crate::views::{settings, sidebar};
 
 pub const FOCUS_TRIES: u8 = 3;
 const SWAPS: [(&str, &str); 2] = [
     ("pane-close", "pane-back"),
     ("epic-pane-close", "epic-pane-back"),
 ];
-const MOVED_BY_WIDTH: [&str; 2] = ["prop-", "status-"];
+const MOVED_BY_WIDTH: [&str; 3] = ["prop-", "status-", settings::PREFIX];
 const SIDEBAR_PREFIXES: [&str; 4] = ["project-", "projects-retry", "sign-out", "sidebar-"];
 const PANE_PREFIXES: [&str; 9] = [
     "epic-pane",
@@ -68,6 +70,13 @@ pub fn keep_focus<T: 'static>(
             if !a11y::focus(&home, window, cx) {
                 window.focus(&homes.dialog, cx);
             }
+        }
+        return;
+    }
+    if main.settings.is_some() && list_covered {
+        let held = held.filter(|held| held.starts_with(settings::PREFIX));
+        if !held.is_some_and(|held| a11y::focus(held, window, cx)) {
+            a11y::focus(settings::SWITCH_ID, window, cx);
         }
         return;
     }
@@ -129,6 +138,8 @@ pub fn shows_whole(rows: &ListState, at: usize) -> bool {
 
 enum Due {
     Control(String),
+    Answer(String),
+    Cover,
     Origin { id: String, row: String, tries: u8 },
 }
 
@@ -191,6 +202,30 @@ impl PaneFocus {
             self.due = None;
             return;
         };
+        self.apply_pane(before, after);
+        self.apply_settings(before, after);
+    }
+
+    fn apply_settings(&mut self, before: Option<&MainView>, after: &MainView) {
+        let asked = before.and_then(|main| main.settings.as_ref());
+        if let Some(shown) = &after.settings {
+            if asked.is_none_or(|held| held.focus.serial != shown.focus.serial) {
+                let id = match shown.focus.target {
+                    SettingsTarget::Keep => settings::SWITCH_ID,
+                    SettingsTarget::Choose => settings::CHOOSE_ID,
+                };
+                self.due = Some(if shown.focus.pressed {
+                    Due::Control(id.to_owned())
+                } else {
+                    Due::Answer(id.to_owned())
+                });
+            }
+        } else if before.is_some_and(|main| main.settings_return != after.settings_return) {
+            self.due = Some(Due::Control(sidebar::SETTINGS_ID.to_owned()));
+        }
+    }
+
+    fn apply_pane(&mut self, before: Option<&MainView>, after: &MainView) {
         let held = before.and_then(|main| main.nav.as_ref());
         match &after.nav {
             Some(nav) if nav.navigated || nav.palette => {
@@ -207,7 +242,7 @@ impl PaneFocus {
                 }
             }
             Some(_) => self.due = None,
-            None => {
+            None if after.settings.is_none() => {
                 if let Some(origin) = held.filter(|held| {
                     before.is_some_and(|before| returns_to_origin(held, before, after))
                 }) {
@@ -220,10 +255,17 @@ impl PaneFocus {
                     self.due = Some(Due::Control(row));
                 }
             }
+            None => {}
         }
     }
 
-    pub fn resized(&mut self, filled: Option<bool>, band: Band, held: Option<&str>) {
+    pub fn resized(
+        &mut self,
+        filled: Option<bool>,
+        settings_shown: bool,
+        band: Band,
+        held: Option<&str>,
+    ) {
         let crossed = self.band.replace(band).is_some_and(|was| was != band);
         let moved = held
             .filter(|held| crossed && MOVED_BY_WIDTH.iter().any(|prefix| held.starts_with(prefix)));
@@ -233,9 +275,10 @@ impl PaneFocus {
         let undocked = crossed
             && band == Band::Narrow
             && held.is_some_and(|held| {
-                SIDEBAR_PREFIXES
-                    .iter()
-                    .any(|prefix| held.starts_with(prefix))
+                held == sidebar::SETTINGS_ID
+                    || SIDEBAR_PREFIXES
+                        .iter()
+                        .any(|prefix| held.starts_with(prefix))
             });
         if undocked {
             self.due = Some(Due::Control(MENU_ID.to_owned()));
@@ -246,6 +289,10 @@ impl PaneFocus {
         };
         if before == filled {
             return;
+        }
+        if settings_shown && filled && !held.is_some_and(|held| held.starts_with(settings::PREFIX))
+        {
+            self.due = Some(Due::Cover);
         }
         let arriving = SWAPS.iter().find_map(|(close, back)| {
             let (leaving, arriving) = if filled { (close, back) } else { (back, close) };
@@ -280,6 +327,7 @@ impl PaneFocus {
         main: &MainView,
         place: impl Fn(&str, &str) -> Option<(ListState, usize)>,
         homes: &Homes,
+        drawer_shown: bool,
         window: &mut Window,
         cx: &mut Context<T>,
     ) {
@@ -287,6 +335,20 @@ impl PaneFocus {
         match self.due.take() {
             Some(Due::Control(id)) => {
                 a11y::focus(&id, window, cx);
+            }
+            Some(Due::Answer(id)) => {
+                let lost =
+                    homes.root.is_focused(window) || !homes.root.contains_focused(window, cx);
+                let in_pane = a11y::focused_id(window)
+                    .is_some_and(|focused| focused.starts_with(settings::PREFIX));
+                if lost || in_pane {
+                    a11y::focus(&id, window, cx);
+                }
+            }
+            Some(Due::Cover) => {
+                if main.palette.is_none() && main.create.is_none() && !drawer_shown {
+                    a11y::focus(settings::SWITCH_ID, window, cx);
+                }
             }
             Some(Due::Origin { id, row, tries }) => {
                 let found = place(&id, &row);
