@@ -788,7 +788,7 @@ async fn the_candidate_search_posts_its_jql_fields_size_and_page_token() {
         .and(body_json(json!({
             "jql": "project = CASE AND issuetype in (10004, 10005, 10006) AND statusCategory != Done ORDER BY key ASC",
             "maxResults": 100,
-            "fields": ["summary", "status", "issuetype", "assignee", "parent", "labels"],
+            "fields": ["summary", "status", "issuetype", "assignee", "parent", "labels", "updated"],
             "nextPageToken": "Ci0xMDAwMw==",
         })))
         .respond_with(json_answer("issues/search-first-page.json"))
@@ -2840,7 +2840,7 @@ async fn each_epics_view_search_posts_its_query_and_fields_and_passes_the_token(
         (
             children,
             "project = CASE AND parent = CASE-1 ORDER BY status ASC",
-            json!(["summary", "status", "issuetype", "assignee"]),
+            json!(["summary", "status", "issuetype", "assignee", "updated"]),
         ),
     ];
     for (query, jql, fields) in cases {
@@ -3166,7 +3166,7 @@ async fn an_active_sprint_read_asks_that_state_alone_from_the_first_page() {
 async fn the_sprint_list_asks_its_own_path_with_the_project_jql_and_sends_the_token_back() {
     let server = MockServer::start().await;
     let jql = "project = CASE AND status in (10001, 3)";
-    let fields = "summary,status,issuetype,priority,assignee,parent,labels";
+    let fields = "summary,status,issuetype,priority,assignee,parent,labels,updated";
     let first_page = fixture("issues/board-issues-page.json");
     let token = first_page["nextPageToken"].as_str().unwrap().to_owned();
     Mock::given(method("GET"))
@@ -3222,7 +3222,7 @@ async fn a_missing_sprint_answers_its_status() {
 async fn the_board_list_asks_the_jql_card_fields_and_page_size_and_sends_the_token_back() {
     let server = MockServer::start().await;
     let jql = "status in (10008, 10006) AND (fixVersion is EMPTY)";
-    let fields = "summary,status,issuetype,priority,assignee,parent,labels";
+    let fields = "summary,status,issuetype,priority,assignee,parent,labels,updated";
     let first_page = fixture("issues/board-issues-page.json");
     let token = first_page["nextPageToken"].as_str().unwrap().to_owned();
     Mock::given(method("GET"))

@@ -8,6 +8,7 @@ pub mod card_move;
 pub mod comment;
 pub mod content_edit;
 pub mod copy_file;
+pub mod copy_index;
 pub mod create;
 pub mod detail_pane;
 pub mod epic_list;

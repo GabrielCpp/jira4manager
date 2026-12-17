@@ -14,7 +14,7 @@ use crate::check::CheckFailure;
 use crate::config::DebugSession;
 use crate::config_store::{Config, ConfigError, SaveFailure, View};
 use crate::copy::{self, Messages};
-use crate::copy_folder::{CopyFile, Verdict};
+use crate::copy_folder::{CopyError, CopyFile, Verdict, Wrote};
 use crate::credential_store::KeychainError;
 use crate::jql::{ListQuery, PaletteQuery};
 use crate::snapshot::{
@@ -33,6 +33,7 @@ use crate::state::board_query::BoardQuery;
 use crate::state::card_move::{BoardMoveRun, CardMove};
 use crate::state::comment::CommentList;
 use crate::state::content_edit::{ContentSave, SaveKey};
+use crate::state::copy_index::RankedList;
 use crate::state::create::CreateDialog;
 use crate::state::detail_pane::{Loaded, Pane, PaneKind, ReadState, issue_type_of, updated_of};
 use crate::state::epic_list::{EpicPane, EpicsLoad, EpicsMemory};
@@ -42,7 +43,7 @@ use crate::state::issue_list::{
     ASSIGNEE_ID, IssueList, IssuesLoad, PRIORITY_ID, ProjectMemory, RowPatch, RowValue,
 };
 use crate::state::issue_values::{IssueValues, OfferedValue};
-use crate::state::kept_copy::{KeptCopy, OwedIndex};
+use crate::state::kept_copy::{Keeping, KeptCopy};
 use crate::state::left_saves::LeftSaves;
 use crate::state::membership::ParentMove;
 use crate::state::message::{Messages as Toasts, Timer, Toast};
@@ -64,6 +65,7 @@ use crate::state::status_change::Change;
 use crate::state::title_save::{Kept, TitleSave};
 use crate::state::value_filters::Pill;
 use crate::state::when::Zone;
+use jira_time::Heard;
 use navigate::LineShown;
 
 const STATUS_ID: &str = "status";
@@ -130,11 +132,18 @@ pub enum Msg {
     },
     CopyWritten {
         serial: u64,
+        outcomes: Vec<Result<Wrote, CopyError>>,
     },
     EpicsRanked {
         epoch: u64,
         serial: u64,
         result: Result<Vec<String>, JiraError>,
+    },
+    StoriesRead {
+        epoch: u64,
+        serial: u64,
+        answer: u64,
+        result: Result<HashMap<String, Option<String>>, JiraError>,
     },
     Intent(Intent),
     ConfigLoaded(Result<Option<Config>, ConfigError>),
@@ -547,6 +556,11 @@ impl Msg {
             result: Err(error),
             ..
         }
+        | Self::StoriesRead {
+            epoch,
+            result: Err(error),
+            ..
+        }
         | Self::IssuesOpened {
             epoch,
             result: Err(error),
@@ -643,6 +657,7 @@ impl Msg {
             | Self::IssuesMoved { .. }
             | Self::EpicsOpened { .. }
             | Self::EpicsRanked { .. }
+            | Self::StoriesRead { .. }
             | Self::ProgressCounted { .. }
             | Self::NewRowRead { .. }
             | Self::IssueLookedUp { .. }
@@ -819,8 +834,12 @@ pub enum Cmd {
     RankEpics {
         epoch: u64,
         serial: u64,
-        project: String,
-        type_ids: Vec<String>,
+        lists: Vec<RankedList>,
+    },
+    ReadStories {
+        epoch: u64,
+        serial: u64,
+        answer: u64,
         keys: Vec<String>,
     },
     LoadCreateTypes {
@@ -1013,6 +1032,7 @@ impl Cmd {
             Self::JudgeFolder { .. }
             | Self::WriteCopy { .. }
             | Self::RankEpics { .. }
+            | Self::ReadStories { .. }
             | Self::LoadConfig
             | Self::ReadToken
             | Self::SaveSignIn { .. }
@@ -1096,7 +1116,8 @@ pub struct AppModel {
     selection: Selection,
     title_saves: InFlight<TitleSave>,
     kept: HashMap<String, Vec<Kept>>,
-    jira_times: HashMap<String, String>,
+    jira_reads: HashMap<String, Heard>,
+    clock: u64,
     opened_epics: HashSet<String>,
     save_starts: HashMap<SaveKey, u64>,
     title_revision: u64,
@@ -1122,7 +1143,6 @@ pub struct AppModel {
     settings_return: u64,
     kept_copy: KeptCopy,
     copy_serial: u64,
-    owed_index: Option<OwedIndex>,
     home: Option<PathBuf>,
 }
 
@@ -1179,7 +1199,8 @@ impl AppModel {
             selection: Selection::default(),
             title_saves: InFlight::default(),
             kept: HashMap::new(),
-            jira_times: HashMap::new(),
+            jira_reads: HashMap::new(),
+            clock: 0,
             opened_epics: HashSet::new(),
             save_starts: HashMap::new(),
             title_revision: 0,
@@ -1205,7 +1226,6 @@ impl AppModel {
             settings_return: 0,
             kept_copy: KeptCopy::default(),
             copy_serial: 0,
-            owed_index: None,
             home: None,
         }
     }
@@ -1218,11 +1238,25 @@ impl AppModel {
         self.zone = zone;
     }
 
+    #[must_use]
+    pub fn clock(&self) -> u64 {
+        self.clock
+    }
+
+    #[cfg(test)]
     pub fn update(&mut self, msg: Msg) -> Vec<Cmd> {
+        self.answered(msg, None)
+    }
+
+    pub fn answered(&mut self, msg: Msg, asked: Option<u64>) -> Vec<Cmd> {
+        self.clock += 1;
         let was_main = self.place == Place::Main;
         let epic_in_sight = self.selected_epic_in_sight();
         let shown = self.shown_place();
+        let handing = self.hand_before(&msg);
+        let heard = self.learn_jira_reads(&msg, asked.unwrap_or(self.clock));
         let mut cmds = self.apply(msg);
+        cmds.extend(self.hand_after(handing, &heard));
         self.settle_settings(&shown);
         cmds.extend(self.start_pending_lookup());
         self.settle_board_filters();
@@ -1259,12 +1293,20 @@ impl AppModel {
             } else {
                 Vec::new()
             };
-            if let Msg::EpicsRanked { serial, result, .. } = msg {
-                cmds.extend(self.epics_ranked(serial, result));
+            match msg {
+                Msg::EpicsRanked { serial, result, .. } => {
+                    cmds.extend(self.epics_ranked(serial, result));
+                }
+                Msg::StoriesRead {
+                    serial,
+                    answer,
+                    result,
+                    ..
+                } => cmds.extend(self.stories_read(serial, answer, result)),
+                _ => {}
             }
             return cmds;
         }
-        self.learn_jira_times(&msg);
         match msg {
             Msg::Boot => self.boot(),
             Msg::Intent(intent) => self.intent(intent),
@@ -1280,7 +1322,8 @@ impl AppModel {
             Msg::Timer { generation } => self.timer_fired(generation),
             answer @ (Msg::FolderJudged { .. }
             | Msg::CopyWritten { .. }
-            | Msg::EpicsRanked { .. }) => self.copy_answered(answer),
+            | Msg::EpicsRanked { .. }
+            | Msg::StoriesRead { .. }) => self.copy_answered(answer),
             Msg::ProjectsLoaded { epoch, result } => self.projects_loaded(epoch, result),
             Msg::IssuesOpened {
                 epoch,
@@ -1558,7 +1601,7 @@ impl AppModel {
         self.parent_moves.clear();
         self.child_focus = None;
         self.kept.clear();
-        self.jira_times.clear();
+        self.jira_reads.clear();
         self.opened_epics.clear();
         self.save_starts.clear();
         self.left.clear();
@@ -1622,10 +1665,13 @@ impl AppModel {
                     .map_or_else(|_| config.site.clone(), |site| site.field_form());
                 self.form.email.clone_from(&config.email);
                 if let Some(folder) = &config.copy_folder {
-                    self.kept_copy = KeptCopy::On {
-                        folder: folder.clone(),
-                        site: config.site.clone(),
-                    };
+                    self.copy_serial += 1;
+                    self.kept_copy = KeptCopy::On(Box::new(Keeping::new(
+                        self.copy_serial,
+                        folder.clone(),
+                        config.site.clone(),
+                        false,
+                    )));
                 }
                 self.saved = Some(config);
                 vec![Cmd::ReadToken]
@@ -2752,6 +2798,7 @@ mod board_search;
 mod card_move;
 mod comment;
 mod content_edit;
+mod copy_hooks;
 mod create;
 mod create_fields;
 mod epic_list;

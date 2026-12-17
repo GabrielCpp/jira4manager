@@ -12,16 +12,21 @@ pub enum Verdict {
     Refused,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wrote {
+    Written,
+    Skipped,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CopyError {
-    #[error("{path} holds something the app did not write")]
-    NotOurs { path: String },
     #[error("{path} cannot be written: {reason}")]
     Unwritable { path: String, reason: String },
 }
 
 pub trait CopyFolder: Send + Sync {
     fn judge(&self, folder: &Path, site: &str) -> Verdict;
-    fn write(&self, folder: &Path, site: &str, files: &[CopyFile]) -> Result<(), CopyError>;
+    fn write(&self, folder: &Path, site: &str, files: &[CopyFile])
+    -> Vec<Result<Wrote, CopyError>>;
     fn home(&self) -> Option<PathBuf>;
 }

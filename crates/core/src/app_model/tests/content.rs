@@ -4,7 +4,8 @@ use jira_api::{IssueContent, IssueDetail, IssueSummary, JiraError, SummaryFields
 use serde_json::{Map, Value, json};
 
 use super::{
-    answer, ask_the_list, detail, groups, main, page, pane, select, select_issue, send, settled,
+    answer, ask_the_list, copied, detail, groups, main, page, pane, select, select_issue, send,
+    settled, turn_copy_on,
 };
 use crate::app_model::{AppModel, Cmd, Msg};
 use crate::copy;
@@ -14,8 +15,8 @@ use crate::snapshot::{
 use crate::test_support::content_blocks;
 
 const NOW: i64 = 1_000_000;
-const KEY: &str = "A-1";
-const DESCRIPTION: &str = "description";
+pub(super) const KEY: &str = "A-1";
+pub(super) const DESCRIPTION: &str = "description";
 const CRITERIA: &str = "customfield_4";
 const ROLLOUT: &str = "customfield_6";
 const ENVIRONMENT: &str = "environment";
@@ -83,7 +84,7 @@ fn ready_with(values: &Value) -> AppModel {
     model
 }
 
-fn ready() -> AppModel {
+pub(super) fn ready() -> AppModel {
     ready_with(&values())
 }
 
@@ -167,12 +168,12 @@ fn cancel(model: &mut AppModel, field: &str) {
     );
 }
 
-fn save(model: &mut AppModel, field: &str, text: &str) -> Vec<Cmd> {
+pub(super) fn save(model: &mut AppModel, field: &str, text: &str) -> Vec<Cmd> {
     start(model, field);
     submit(model, field, text)
 }
 
-fn sent(model: &mut AppModel, field: &str, result: Result<(), JiraError>) -> Vec<Cmd> {
+pub(super) fn sent(model: &mut AppModel, field: &str, result: Result<(), JiraError>) -> Vec<Cmd> {
     model.update(Msg::ContentSent {
         epoch: model.epoch,
         key: KEY.to_owned(),
@@ -190,7 +191,11 @@ fn fields_of(field: &str, value: Value) -> IssueContent {
     }
 }
 
-fn read_back(model: &mut AppModel, field: &str, result: Result<IssueContent, JiraError>) {
+pub(super) fn read_back(
+    model: &mut AppModel,
+    field: &str,
+    result: Result<IssueContent, JiraError>,
+) {
     model.update(Msg::ContentRead {
         epoch: model.epoch,
         key: KEY.to_owned(),
@@ -1303,4 +1308,84 @@ fn signing_out_drops_the_editor_and_the_saves() {
 
     assert!(cmds.is_empty());
     assert_eq!(message(&model), None);
+}
+
+#[test]
+fn a_description_saved_while_the_issue_is_reopened_is_the_one_the_copy_writes() {
+    let mut model = ready();
+    turn_copy_on(&mut model);
+    save(&mut model, DESCRIPTION, "New words");
+    select_issue(&mut model, "A-2");
+    let reopened = select_issue(&mut model, KEY);
+    sent(&mut model, DESCRIPTION, Ok(()));
+    let mut saved = fields_of(DESCRIPTION, doc("New words"));
+    let after = "2026-11-19T09:00:11.000+0000";
+    saved.fields.insert("updated".to_owned(), json!(after));
+    read_back(&mut model, DESCRIPTION, Ok(saved));
+    let mut late = values();
+    late["updated"] = json!("2026-11-19T09:00:00.000+0000");
+
+    let cmds = model.update(Msg::IssueRead {
+        epoch: model.epoch,
+        generation: reopened,
+        result: Ok(read_of(KEY, &late)),
+    });
+    let files = copied(&mut model, cmds);
+
+    let written: String = files.into_iter().map(|file| file.text).collect();
+    assert!(written.contains("New words"), "{written}");
+    assert!(!written.contains("Old words"), "{written}");
+}
+
+#[test]
+fn a_description_jira_refused_while_the_issue_is_reopened_leaves_jiras_words_in_the_copy() {
+    let mut model = ready();
+    turn_copy_on(&mut model);
+    save(&mut model, DESCRIPTION, "Refused words");
+    select_issue(&mut model, "A-2");
+    let reopened = select_issue(&mut model, KEY);
+    sent(&mut model, DESCRIPTION, Err(bad_request()));
+    let mut current = values();
+    current["updated"] = json!("2026-11-19T09:00:11.000+0000");
+    current["description"] = doc("Changed in Jira");
+
+    let cmds = model.update(Msg::IssueRead {
+        epoch: model.epoch,
+        generation: reopened,
+        result: Ok(read_of(KEY, &current)),
+    });
+    let written: String = copied(&mut model, cmds)
+        .into_iter()
+        .map(|file| file.text)
+        .collect();
+
+    assert!(written.contains("Changed in Jira"), "{written}");
+}
+
+#[test]
+fn a_detail_with_no_usable_time_leaves_its_description_out_of_the_copy() {
+    let mut model = ready();
+    turn_copy_on(&mut model);
+    let mut listed = values();
+    listed["updated"] = json!("2026-11-19T09:00:11.000+0000");
+    let pane = select_issue(&mut model, KEY);
+    model.update(Msg::IssueRead {
+        epoch: model.epoch,
+        generation: pane + 1,
+        result: Ok(read_of(KEY, &listed)),
+    });
+    let mut timeless = values();
+    timeless["updated"] = json!("not a time");
+    timeless["description"] = doc("Undated words");
+
+    let cmds = model.update(Msg::IssueRead {
+        epoch: model.epoch,
+        generation: pane,
+        result: Ok(read_of(KEY, &timeless)),
+    });
+    let files = copied(&mut model, cmds);
+
+    let written: String = files.into_iter().map(|file| file.text).collect();
+    assert!(written.contains("2026-11-19T09:00:11"), "{written}");
+    assert!(!written.contains("Undated words"), "{written}");
 }

@@ -1,8 +1,11 @@
 use std::fmt::Write as _;
 
+use adf::{named_lines, to_markdown};
 use jira_api::IssueRow;
+use serde_json::Value;
 
 use crate::copy_folder::CopyFile;
+use crate::state::navigation::project_of;
 
 const SOURCE: &str = "jira";
 pub const INDEX: &str = "epics/index.md";
@@ -23,31 +26,94 @@ fn quoted(text: &str) -> String {
     serde_json::Value::from(text).to_string()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Home {
+    Epic,
+    Story { epic: String },
+    Record,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexLine {
+    pub key: String,
+    pub title: String,
+}
+
 #[must_use]
-pub fn epic_file(row: &IssueRow, site: &str) -> Option<CopyFile> {
+pub fn type_slug(name: Option<&str>) -> String {
+    let mut slug = String::new();
+    for held in name.unwrap_or_default().to_lowercase().chars() {
+        if held.is_alphanumeric() {
+            slug.push(held);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    if slug.is_empty() {
+        "issue".to_owned()
+    } else {
+        slug.to_owned()
+    }
+}
+
+#[must_use]
+pub fn description_text(doc: &Value) -> Option<String> {
+    let plain = named_lines(doc).join("\n");
+    if plain.trim().is_empty() {
+        return None;
+    }
+    Some(to_markdown(Some(doc)).unwrap_or(plain))
+}
+
+#[must_use]
+pub fn issue_file(
+    row: &IssueRow,
+    home: &Home,
+    description: Option<&str>,
+    site: &str,
+) -> Option<CopyFile> {
     let key = row.key.as_str();
     if !names_a_folder(key) {
         return None;
     }
     let fields = &row.fields;
-    Some(CopyFile {
-        path: format!("epics/{key}/epic.md"),
-        text: format!(
-            "---\ntype: epic\nid: {key}\ntitle: {}\nstatus: {}\nsource: {SOURCE}\nsite: {site}\nupdated: {}\n---\n# {}\n",
-            quoted(&fields.summary),
-            quoted(&fields.status.name),
-            fields.updated,
-            fields.summary,
-        ),
-    })
+    let (path, kind) = match home {
+        Home::Epic => (format!("epics/{key}/epic.md"), "epic"),
+        Home::Story { epic } => {
+            if !names_a_folder(epic) {
+                return None;
+            }
+            (format!("epics/{epic}/stories/{key}/story.md"), "story")
+        }
+        Home::Record => {
+            let project = project_of(key).filter(|project| names_a_folder(project))?;
+            let slug = type_slug(fields.issuetype.as_ref().map(|kind| kind.name.as_str()));
+            (
+                format!("backlogs/{project}/{slug}/{key}/record.md"),
+                "record",
+            )
+        }
+    };
+    let mut text = format!(
+        "---\ntype: {kind}\nid: {key}\ntitle: {}\nstatus: {}\nsource: {SOURCE}\nsite: {site}\nupdated: {}\n---\n# {}\n",
+        quoted(&fields.summary),
+        quoted(&fields.status.name),
+        fields.updated,
+        fields.summary,
+    );
+    if let Some(description) = description.filter(|text| !text.trim().is_empty()) {
+        let _ = write!(text, "\n{}\n", description.trim_end());
+    }
+    Some(CopyFile { path, text })
 }
 
 #[must_use]
-pub fn index_file(rows: &[IssueRow], site: &str) -> CopyFile {
+pub fn index_file(lines: &[IndexLine], site: &str) -> CopyFile {
     let mut text = format!("---\nsource: {SOURCE}\nsite: {site}\n---\n");
-    for row in rows.iter().filter(|row| names_a_folder(&row.key)) {
-        let key = &row.key;
-        let label = format!("{key} {}", row.fields.summary)
+    for line in lines.iter().filter(|line| names_a_folder(&line.key)) {
+        let key = &line.key;
+        let label = format!("{key} {}", line.title)
             .replace('\\', "\\\\")
             .replace('[', "\\[")
             .replace(']', "\\]");
@@ -125,6 +191,8 @@ pub fn cut_short(text: &str, site: &str) -> bool {
 mod tests {
     use super::*;
     use crate::test_rows::row_with;
+    use jira_api::IssueType;
+    use serde_json::json;
 
     const SITE: &str = "https://acme-labs.atlassian.net";
 
@@ -134,14 +202,44 @@ mod tests {
         row
     }
 
+    fn typed(key: &str, summary: &str, name: Option<&str>) -> IssueRow {
+        let mut row = row(key, summary);
+        row.fields.issuetype = name.map(|name| IssueType {
+            id: "10001".to_owned(),
+            name: name.to_owned(),
+            hierarchy_level: None,
+            subtask: false,
+        });
+        row
+    }
+
+    fn line(key: &str, title: &str) -> IndexLine {
+        IndexLine {
+            key: key.to_owned(),
+            title: title.to_owned(),
+        }
+    }
+
+    fn story(epic: &str) -> Home {
+        Home::Story {
+            epic: epic.to_owned(),
+        }
+    }
+
     #[test]
     fn a_file_of_the_app_stopped_anywhere_is_still_its_own() {
         let row = row("CASE-1", "Export reports \u{2014} phase 2");
         let slashed = format!("{SITE}/");
         let texts = [
-            epic_file(&row, SITE).unwrap().text,
-            epic_file(&row, &slashed).unwrap().text,
-            index_file(std::slice::from_ref(&row), SITE).text,
+            issue_file(&row, &Home::Epic, None, SITE).unwrap().text,
+            issue_file(&row, &Home::Epic, None, &slashed).unwrap().text,
+            issue_file(&row, &story("CASE-9"), Some("Body\n\n- one\n"), SITE)
+                .unwrap()
+                .text,
+            issue_file(&row, &Home::Record, Some("Body"), SITE)
+                .unwrap()
+                .text,
+            index_file(&[line("CASE-1", &row.fields.summary)], SITE).text,
         ];
 
         for text in texts {
@@ -154,7 +252,7 @@ mod tests {
 
     #[test]
     fn an_epic_file_opens_with_the_artifacts_front_matter_and_its_heading() {
-        let file = epic_file(&row("CASE-1", "Export reports"), SITE).unwrap();
+        let file = issue_file(&row("CASE-1", "Export reports"), &Home::Epic, None, SITE).unwrap();
 
         assert_eq!(file.path, "epics/CASE-1/epic.md");
         assert_eq!(
@@ -164,10 +262,97 @@ mod tests {
     }
 
     #[test]
+    fn each_home_has_its_path_and_its_type_line() {
+        let issue = typed("CASE-7", "A step", Some("Sub-task"));
+
+        let epic = issue_file(&issue, &Home::Epic, None, SITE).unwrap();
+        let held = issue_file(&issue, &story("CASE-1"), None, SITE).unwrap();
+        let record = issue_file(&issue, &Home::Record, None, SITE).unwrap();
+
+        assert_eq!(epic.path, "epics/CASE-7/epic.md");
+        assert_eq!(held.path, "epics/CASE-1/stories/CASE-7/story.md");
+        assert_eq!(record.path, "backlogs/CASE/sub-task/CASE-7/record.md");
+        for (file, kind) in [(epic, "epic"), (held, "story"), (record, "record")] {
+            assert!(
+                file.text
+                    .starts_with(&format!("---\ntype: {kind}\nid: CASE-7\n")),
+                "{}",
+                file.text
+            );
+        }
+    }
+
+    #[test]
+    fn a_type_name_becomes_one_folder_name() {
+        for (name, slug) in [
+            (Some("Sub-task"), "sub-task"),
+            (Some("User  Story!"), "user-story"),
+            (Some("  Bug "), "bug"),
+            (Some("Tâche"), "tâche"),
+            (Some("--"), "issue"),
+            (Some(""), "issue"),
+            (None, "issue"),
+        ] {
+            assert_eq!(type_slug(name), slug, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_record_with_no_type_goes_under_issue() {
+        let file = issue_file(&typed("CASE-7", "x", None), &Home::Record, None, SITE).unwrap();
+
+        assert_eq!(file.path, "backlogs/CASE/issue/CASE-7/record.md");
+    }
+
+    #[test]
+    fn a_description_follows_the_title_after_a_blank_line() {
+        let held = issue_file(
+            &row("CASE-1", "Export"),
+            &story("CASE-9"),
+            Some("Why\n\n- one\n\n"),
+            SITE,
+        )
+        .unwrap();
+        let none = issue_file(
+            &row("CASE-1", "Export"),
+            &story("CASE-9"),
+            Some("  \n"),
+            SITE,
+        )
+        .unwrap();
+
+        assert!(
+            held.text.ends_with("---\n# Export\n\nWhy\n\n- one\n"),
+            "{}",
+            held.text
+        );
+        assert!(none.text.ends_with("---\n# Export\n"));
+    }
+
+    #[test]
+    fn a_key_that_names_no_folder_gives_no_file() {
+        for (key, home) in [
+            ("../x", Home::Epic),
+            ("", Home::Record),
+            ("CASE 1", story("CASE-9")),
+            ("CASE-1", story("../up")),
+            ("CASE-1", story("")),
+            ("NOPROJECT", Home::Record),
+            ("a/b-1", Home::Record),
+        ] {
+            assert_eq!(
+                issue_file(&row(key, "Out"), &home, None, SITE),
+                None,
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
     fn a_title_yaml_cannot_read_plain_reads_back_unchanged() {
         let summary = "Say \"hi\" #2: [notes] \\ café";
 
-        let file = epic_file(&row("CASE-1", summary), SITE).unwrap();
+        let file = issue_file(&row("CASE-1", summary), &Home::Epic, None, SITE).unwrap();
 
         let title = file
             .text
@@ -179,7 +364,7 @@ mod tests {
             file.text.lines().last(),
             Some(format!("# {summary}").as_str())
         );
-        let index = index_file(&[row("CASE-1", summary)], SITE);
+        let index = index_file(&[line("CASE-1", summary)], SITE);
         assert_eq!(
             index.text.lines().last(),
             Some("- [CASE-1 Say \"hi\" #2: \\[notes\\] \\\\ café](CASE-1/epic.md)")
@@ -187,8 +372,8 @@ mod tests {
     }
 
     #[test]
-    fn the_index_lists_the_rows_in_the_order_given() {
-        let index = index_file(&[row("CASE-2", "Second"), row("CASE-1", "First")], SITE);
+    fn the_index_lists_the_lines_in_the_order_given() {
+        let index = index_file(&[line("CASE-2", "Second"), line("CASE-1", "First")], SITE);
 
         assert_eq!(index.path, "epics/index.md");
         assert_eq!(
@@ -198,17 +383,96 @@ mod tests {
     }
 
     #[test]
-    fn a_key_that_is_no_folder_name_is_left_out() {
-        assert_eq!(epic_file(&row("../x", "Out"), SITE), None);
+    fn a_key_that_is_no_folder_name_is_left_out_of_the_index() {
         assert_eq!(
-            index_file(&[row("../x", "Out")], SITE),
+            index_file(&[line("../x", "Out")], SITE),
             index_file(&[], SITE)
         );
     }
 
     #[test]
+    fn a_description_is_markdown_or_else_plain_lines_or_nothing() {
+        let rich = json!({"type": "doc", "version": 1, "content": [
+            {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "Why"}]},
+            {"type": "bulletList", "content": [
+                {"type": "listItem", "content": [{"type": "paragraph", "content": [
+                    {"type": "text", "text": "see "},
+                    {"type": "text", "text": "the page", "marks": [{"type": "link", "attrs": {"href": "https://acme-labs.atlassian.net/wiki"}}]}
+                ]}]}
+            ]}
+        ]});
+        let blank = json!({"type": "doc", "version": 1, "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "   "}]}
+        ]});
+        let empty = json!({"type": "doc", "version": 1, "content": []});
+
+        let text = description_text(&rich).unwrap();
+
+        assert!(text.contains("## Why"), "{text}");
+        assert!(text.contains("the page"), "{text}");
+        assert!(
+            text.contains("https://acme-labs.atlassian.net/wiki"),
+            "{text}"
+        );
+        assert_eq!(description_text(&blank), None);
+        assert_eq!(description_text(&empty), None);
+    }
+
+    #[test]
+    fn a_description_with_a_part_markdown_cannot_hold_falls_back_to_plain_lines() {
+        let doc = json!({"type": "doc", "version": 1, "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Before"}]},
+            {"type": "paragraph", "content": [{"type": "text", "text": "kept", "marks": [{"type": "textColor", "attrs": {"color": "#ff0000"}}]}]}
+        ]});
+
+        let text = description_text(&doc).unwrap();
+
+        assert!(text.contains("Before"), "{text}");
+        assert!(text.contains("kept"), "{text}");
+    }
+
+    #[test]
+    fn a_description_of_only_a_card_or_an_image_is_written() {
+        let only = |node: Value| json!({"type": "doc", "version": 1, "content": [node]});
+        let address = "https://a.test/design";
+        let card = |kind: &str| only(json!({"type": kind, "attrs": {"url": address}}));
+        let image = only(json!({"type": "mediaSingle", "content": [
+            {"type": "media", "attrs": {"type": "file", "id": "a1"}}
+        ]}));
+        let mixed = json!({"type": "doc", "version": 1, "content": [
+            {"type": "paragraph", "content": [
+                {"type": "text", "text": "Due "},
+                {"type": "date", "attrs": {"timestamp": "1764547200000"}}
+            ]},
+            {"type": "blockCard", "attrs": {"url": address}},
+            {"type": "panel", "content": [{"type": "mediaGroup", "content": [
+                {"type": "media", "attrs": {"id": "a2"}}
+            ]}]},
+            {"type": "extension", "attrs": {"extensionKey": "toc"}},
+            {"type": "embedCard", "attrs": {"data": {}}},
+            {"type": "rule"}
+        ]});
+
+        assert_eq!(
+            description_text(&card("blockCard")).as_deref(),
+            Some(address)
+        );
+        assert_eq!(
+            description_text(&card("embedCard")).as_deref(),
+            Some(address)
+        );
+        assert_eq!(description_text(&image).as_deref(), Some("[Image]"));
+        assert_eq!(
+            description_text(&mixed).unwrap(),
+            format!("Due [Date]\n{address}\n[Image]\n[Macro]\n[Link card]\n---")
+        );
+    }
+
+    #[test]
     fn a_file_is_ours_only_with_a_closed_front_matter_of_this_site() {
-        let held = epic_file(&row("CASE-1", "Export"), SITE).unwrap().text;
+        let held = issue_file(&row("CASE-1", "Export"), &Home::Epic, None, SITE)
+            .unwrap()
+            .text;
         let slashed = format!("---\nsource: jira\nsite: \"{SITE}/\"\n---\n");
 
         assert!(ours(&held, SITE));

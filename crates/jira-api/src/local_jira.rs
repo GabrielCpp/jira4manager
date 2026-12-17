@@ -15,8 +15,8 @@ use crate::model::{
 };
 use crate::model::{Myself, ProjectPage, SearchPage, Transition, Transitions, TypeStatuses};
 use crate::port::{
-    AssignableIn, BacklogSearch, BoardIssueQuery, CARD_FIELDS, CardList, IssueQuery, JiraApi,
-    LABEL_PAGE_SIZE, PAGE_SIZE, PRIORITY_PAGE_SIZE, Scope, SectionList, SectionQuery, SprintStates,
+    AssignableIn, BacklogSearch, BoardIssueQuery, CardList, IssueQuery, JiraApi, LABEL_PAGE_SIZE,
+    PAGE_SIZE, PRIORITY_PAGE_SIZE, ROW_FIELDS, Scope, SectionList, SectionQuery, SprintStates,
 };
 
 pub mod descriptions;
@@ -982,7 +982,7 @@ impl JiraApi for FakeJira {
             call,
             id: id.to_string(),
             jql: query.jql(),
-            fields: &CARD_FIELDS,
+            fields: &ROW_FIELDS,
         };
         self.token_listed(listing, next_page_token, list).await
     }

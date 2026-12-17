@@ -31,6 +31,13 @@ pub(super) fn under(row: &IssueRow, parent: Option<ParentRef>) -> IssueRow {
     row
 }
 
+pub(super) fn moved_as_read(row: &IssueRow, read: &IssueRow) -> IssueRow {
+    let mut moved = under(row, read.fields.parent.clone());
+    moved.fields.status.clone_from(&read.fields.status);
+    moved.fields.updated.clone_from(&read.fields.updated);
+    moved
+}
+
 pub(super) fn parent_save(id: u64, pending: Value) -> PropertySave {
     PropertySave {
         id,

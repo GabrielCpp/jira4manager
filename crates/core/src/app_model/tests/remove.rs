@@ -17,7 +17,7 @@ use crate::snapshot::{
     Screen,
 };
 
-const TO_DO: &str = "A-3";
+pub(super) const TO_DO: &str = "A-3";
 const DOING: &str = "A-4";
 const SHIPPED: &str = "A-5";
 
@@ -39,11 +39,11 @@ fn opened_on(section: Vec<IssueRow>) -> AppModel {
     pane_with(all, section, false)
 }
 
-fn opened() -> AppModel {
+pub(super) fn opened() -> AppModel {
     opened_on(section_rows())
 }
 
-fn remove(model: &mut AppModel, key: &str) -> Vec<Cmd> {
+pub(super) fn remove(model: &mut AppModel, key: &str) -> Vec<Cmd> {
     send(
         model,
         Intent::RemoveChild {
@@ -76,7 +76,7 @@ fn only_timers(cmds: &[Cmd]) -> bool {
     cmds.iter().all(|cmd| matches!(cmd, Cmd::StartTimer { .. }))
 }
 
-fn cleared(model: &mut AppModel, key: &str, result: Result<(), JiraError>) -> Vec<Cmd> {
+pub(super) fn cleared(model: &mut AppModel, key: &str, result: Result<(), JiraError>) -> Vec<Cmd> {
     model.update(Msg::ParentCleared {
         epoch: model.epoch,
         key: key.to_owned(),
@@ -84,7 +84,7 @@ fn cleared(model: &mut AppModel, key: &str, result: Result<(), JiraError>) -> Ve
     })
 }
 
-fn read(model: &mut AppModel, key: &str, result: Result<Value, JiraError>) -> Vec<Cmd> {
+pub(super) fn read(model: &mut AppModel, key: &str, result: Result<Value, JiraError>) -> Vec<Cmd> {
     let result = result.map(|fields| IssueContent {
         key: key.to_owned(),
         fields: serde_json::from_value(fields).unwrap(),

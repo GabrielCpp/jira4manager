@@ -172,6 +172,11 @@ impl<Q> PagedList<Q> {
         asks
     }
 
+    #[must_use]
+    pub fn awaits(&self, token_asked: Option<&str>) -> bool {
+        matches!(&self.phase, Phase::Running { token, .. } if token.as_deref() == token_asked)
+    }
+
     fn land_page(&mut self, token_asked: Option<&str>, answer: PageAnswer) -> Vec<Ask> {
         let Phase::Running { token, left } = &self.phase else {
             return Vec::new();
@@ -540,6 +545,20 @@ mod tests {
             let asks = list.on_page(token.as_deref(), page(n * 100, n * 100 + 100, Some(&next)));
             token = token_of(&asks);
         }
+    }
+
+    #[test]
+    fn a_list_awaits_only_the_token_it_asked() {
+        let mut list = started();
+
+        assert!(list.awaits(None));
+        assert!(!list.awaits(Some("t1")));
+
+        let asks = list.on_page(None, page(0, 100, Some("t1")));
+
+        assert_eq!(token_of(&asks).as_deref(), Some("t1"));
+        assert!(list.awaits(Some("t1")));
+        assert!(!list.awaits(None));
     }
 
     #[test]

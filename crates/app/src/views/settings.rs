@@ -90,11 +90,16 @@ pub fn render(
             )),
         )
         .children(lines(view.on, cx))
-        .children(view.refusal.as_deref().map(|refusal| {
-            live_note("settings-refused", Role::Alert, refusal)
-                .text_sm()
-                .text_color(cx.theme().danger)
-        }))
+        .children(
+            view.write_failed
+                .as_deref()
+                .map(|line| alert("settings-write-failed", line, cx)),
+        )
+        .children(
+            view.refusal
+                .as_deref()
+                .map(|refusal| alert("settings-refused", refusal, cx)),
+        )
         .child(widget::field_label("settings-folder", strings::FOLDER))
         .child(
             h_flex()
@@ -127,6 +132,12 @@ pub fn render(
     } else {
         panel.into_any_element()
     }
+}
+
+fn alert(id: &'static str, text: &str, cx: &App) -> impl IntoElement {
+    live_note(id, Role::Alert, text)
+        .text_sm()
+        .text_color(cx.theme().danger)
 }
 
 fn lines(on: bool, cx: &App) -> Vec<AnyElement> {

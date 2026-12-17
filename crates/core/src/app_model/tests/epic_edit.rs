@@ -13,7 +13,7 @@ use crate::test_rows::row_with;
 
 const EARLIER: &str = "2026-01-01T10:00:00.000+0000";
 const NOW: i64 = 1_800_000_000;
-const OPENED: &str = "A-2";
+pub(super) const OPENED: &str = "A-2";
 
 fn epic(key: &str, title: &str) -> IssueRow {
     let mut row = row_with(key, title, "To Do");
@@ -25,7 +25,7 @@ fn first_list() -> Listing {
     listing(vec![epic("A-1", "First"), epic(OPENED, "Second")], false)
 }
 
-fn opened() -> (AppModel, Vec<Cmd>) {
+pub(super) fn opened() -> (AppModel, Vec<Cmd>) {
     let (mut model, generation) = typed_epics();
     model.set_now(NOW);
     load_answered(&mut model, "A", generation, Ok(first_list()));
@@ -84,6 +84,11 @@ fn retitle(model: &mut AppModel, title: &str) {
 }
 
 fn send_done(model: &mut AppModel) {
+    pick_done(model);
+    transition_ran(model);
+}
+
+pub(super) fn pick_done(model: &mut AppModel) {
     let generation = model.pane.as_ref().unwrap().generation;
     model.update(Msg::TransitionsLoaded {
         epoch: model.epoch,
@@ -104,6 +109,9 @@ fn send_done(model: &mut AppModel) {
             status_id: "Done".to_owned(),
         },
     );
+}
+
+pub(super) fn transition_ran(model: &mut AppModel) {
     model.update(Msg::TransitionRan {
         epoch: model.epoch,
         key: OPENED.to_owned(),
