@@ -102,3 +102,10 @@ reasons = [
   "the epic list names the node of one epic row with its progress, so it changes when the epic row changes",
   "the issue list names the node of one issue row with its summary, so it changes when the issue row changes",
 ]
+
+[[check-clones.coincidence]]
+files = ["crates/core/src/app_model.rs", "crates/core/src/app_model/jira_time.rs"]
+reasons = [
+  "the model's dispatch groups message variants by the handler that takes them, so it changes when a message moves to another handler",
+  "the time reader names every message that carries no issue time, so it changes when a request starts or stops asking Jira for that time",
+]

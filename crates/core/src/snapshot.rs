@@ -124,6 +124,38 @@ pub struct MainView {
     pub signing_out: bool,
     pub nav: Option<NavView>,
     pub palette: Option<PaletteView>,
+    pub settings: Option<SettingsView>,
+    pub settings_return: u64,
+}
+
+impl MainView {
+    #[must_use]
+    pub fn pane_open(&self) -> bool {
+        self.nav.is_some() || self.settings.is_some()
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SettingsTarget {
+    #[default]
+    Keep,
+    Choose,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsFocus {
+    pub serial: u64,
+    pub target: SettingsTarget,
+    pub pressed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsView {
+    pub on: bool,
+    pub busy: bool,
+    pub folder: String,
+    pub refusal: Option<String>,
+    pub focus: SettingsFocus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1289,6 +1321,13 @@ pub enum BoardIntent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Intent {
+    OpenSettings,
+    CloseSettings,
+    PressKeepCopy,
+    ChooseFolder,
+    FolderPicked {
+        folder: Option<std::path::PathBuf>,
+    },
     OpenRowEpic {
         row: String,
         epic: String,
@@ -1565,6 +1604,7 @@ pub enum CoreEvent {
     OpenUrl(String),
     FocusFilter,
     SwitchTheme,
+    PickFolder,
 }
 
 #[cfg(test)]

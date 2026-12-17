@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
+use accesskit::Live;
 use gpui::{App, FocusHandle, Role, Window, WindowId};
 
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -17,6 +18,7 @@ pub struct Node {
     pub selected: bool,
     pub invalid: bool,
     pub pending: bool,
+    pub live: Option<Live>,
     pub expanded: Option<bool>,
     pub toggled: Option<bool>,
     pub level: Option<usize>,
@@ -43,6 +45,7 @@ impl Node {
             selected: false,
             invalid: false,
             pending: false,
+            live: None,
             expanded: None,
             toggled: None,
             level: None,
@@ -168,6 +171,15 @@ pub fn update(id: &str, change: impl FnOnce(&mut Node)) {
             change(node);
         }
     });
+}
+
+pub fn write_states(entry: &Node, node: &mut accesskit::Node) {
+    if entry.pending {
+        node.set_busy();
+    }
+    if let Some(live) = entry.live {
+        node.set_live(live);
+    }
 }
 
 pub fn focus(id: &str, window: &mut Window, cx: &mut App) -> bool {
@@ -353,6 +365,20 @@ pub mod query {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_entry_writes_every_state_it_holds_on_the_platform_node() {
+        let mut entry = Node::new("line", Role::Status, "Saving");
+        let mut node = accesskit::Node::new(Role::Status);
+        write_states(&entry, &mut node);
+        assert_eq!((node.is_busy(), node.live()), (false, None));
+
+        entry.pending = true;
+        entry.live = Some(Live::Polite);
+        write_states(&entry, &mut node);
+
+        assert_eq!((node.is_busy(), node.live()), (true, Some(Live::Polite)));
+    }
 
     fn frame(ids: &[&str]) -> Frame {
         let mut frame = Frame::default();

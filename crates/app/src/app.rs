@@ -5,6 +5,7 @@ use gpui::{App, AppContext as _, Bounds};
 use gpui_component::Root;
 use j4m_core::{Core, Ports};
 
+use crate::folder_picker::FolderPicker;
 use crate::opener::Opener;
 use crate::views::layout;
 use crate::views::shell::Shell;
@@ -18,7 +19,7 @@ pub fn init(cx: &mut App) {
     crate::views::palette::bind_keys(cx);
 }
 
-pub fn run(ports: Ports, opener: Arc<dyn Opener>) {
+pub fn run(ports: Ports, opener: Arc<dyn Opener>, picker: Arc<dyn FolderPicker>) {
     let handle = Rc::new(Core::start(ports));
     gpui_platform::application()
         .with_assets(crate::assets::AppAssets)
@@ -38,7 +39,7 @@ pub fn run(ports: Ports, opener: Arc<dyn Opener>) {
                     layout::window_options(Bounds::centered(None, layout::launch_size(area), cx))
                 });
                 let window = cx.open_window(options, |window, cx| {
-                    let shell = cx.new(|cx| Shell::new(handle, opener, window, cx));
+                    let shell = cx.new(|cx| Shell::new(handle, opener, picker, window, cx));
                     cx.new(|cx| Root::new(shell, window, cx))
                 });
                 if let Err(error) = window {

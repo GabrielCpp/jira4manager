@@ -22,6 +22,7 @@ use j4m_core::snapshot::{
 };
 use j4m_core::{CoreEvent, CoreHandle, Intent, LineSource, Snapshot, copy};
 
+use crate::folder_picker::FolderPicker;
 use crate::opener::Opener;
 use crate::views::assignee_picker;
 use crate::views::attach_picker::{self, AttachControls};
@@ -53,6 +54,7 @@ use crate::views::pane_focus::{self, Homes, PaneFocus, shows_whole};
 use crate::views::property_edit::{self, PropertyControls};
 use crate::views::refused_filter;
 use crate::views::session::Form;
+use crate::views::settings;
 use crate::views::sidebar::Sidebar;
 use crate::views::tick_picker::PickerControls as TickControls;
 use crate::views::value_pills::{self, Bar, FocusTarget, LabelPress, Pending, PillControls};
@@ -72,6 +74,7 @@ const PICKER_INSET: f32 = 32.;
 pub struct Shell {
     handle: Rc<CoreHandle>,
     opener: Arc<dyn Opener>,
+    settings: settings::Host,
     snapshot: Snapshot,
     form: Form,
     form_revision: Option<u64>,
@@ -127,6 +130,7 @@ impl Shell {
     pub fn new(
         handle: Rc<CoreHandle>,
         opener: Arc<dyn Opener>,
+        picker: Arc<dyn FolderPicker>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -177,6 +181,7 @@ impl Shell {
             snapshot: handle.latest(),
             handle,
             opener,
+            settings: settings::Host::new(picker, cx),
             form,
             form_revision: None,
             token_reset: None,
@@ -469,11 +474,22 @@ impl Shell {
                     CoreEvent::OpenUrl(url) => Self::open_url(&this, url, cx).await,
                     CoreEvent::FocusFilter => this.update_in(cx, Shell::focus_filter).is_ok(),
                     CoreEvent::SwitchTheme => this.update(cx, |_, cx| theme::switch(cx)).is_ok(),
+                    CoreEvent::PickFolder => this.update(cx, Shell::pick_folder).is_ok(),
                 };
                 if !alive {
                     break;
                 }
             }
+        })
+        .detach();
+    }
+
+    fn pick_folder(&mut self, cx: &mut Context<Self>) {
+        let picked = self.settings.picker.pick(cx);
+        let handle = Rc::clone(&self.handle);
+        cx.spawn(async move |_, _| {
+            let folder = picked.await;
+            handle.send(Intent::FolderPicked { folder });
         })
         .detach();
     }
@@ -871,6 +887,11 @@ impl Shell {
                 sidebar: self.drawer.shown(),
                 covering: self.pane_focus.covers_list(),
             },
+            settings: main_of(&self.snapshot)
+                .is_some_and(|main| main.settings.is_some())
+                .then(|| SettingsKeys {
+                    covering: self.pane_focus.covers_list(),
+                }),
             clear_selection: self
                 .can_clear_selection()
                 .then_some(Intent::Board(BoardIntent::ClearSelection)),
@@ -1058,11 +1079,13 @@ impl Shell {
     fn leave_last_frame(&mut self, window: &mut Window) {
         self.epics.child_focus.hold(window);
         let width = window.viewport_size().width;
-        let covering = main_of(&self.snapshot)
-            .filter(|main| main.nav.is_some())
+        let main = main_of(&self.snapshot);
+        let covering = main
+            .filter(|main| main.pane_open())
             .map(|_| Layout::of(width, true).covering());
         self.pane_focus.resized(
             covering,
+            main.is_some_and(|main| main.settings.is_some()),
             Band::of(width),
             a11y::focused_id(window).as_deref(),
         );
@@ -1155,7 +1178,8 @@ impl Shell {
 
     fn tab(&mut self, way: Way, window: &mut Window, cx: &mut Context<Self>) {
         let main = main_of(&self.snapshot);
-        if !main.is_some_and(|main| self.bodies.tab(main, way, window, cx)) {
+        let trapped = main.is_some_and(|main| main.settings.is_some()) && pane_would_cover(window);
+        if trapped || !main.is_some_and(|main| self.bodies.tab(main, way, window, cx)) {
             cx.propagate();
         }
     }
@@ -1373,7 +1397,7 @@ impl Shell {
         let width = window.viewport_size().width;
         let homes = self.homes();
         if let Screen::Main(main) = &self.snapshot.screen {
-            let covering = Layout::of(width, main.nav.is_some()).covering();
+            let covering = Layout::of(width, main.pane_open()).covering();
             self.epics.settle_focus(main, covering, &homes, window, cx);
         }
     }
@@ -1394,7 +1418,9 @@ impl Shell {
                 let at = issue_list::row_index(main.issues.as_ref()?, row)?;
                 Some((self.rows.clone(), at))
             };
-            self.pane_focus.settle(main, place, &homes, window, cx);
+            let drawer = self.drawer.shown();
+            self.pane_focus
+                .settle(main, place, &homes, drawer, window, cx);
         }
     }
 
@@ -1965,6 +1991,7 @@ impl Shell {
             projects: &main.projects,
             view: main.view,
             signing_out: main.signing_out,
+            settings_open: main.settings.is_some(),
             chosen,
         };
         sidebar::render(view, &self.handle, cx)
@@ -2086,7 +2113,7 @@ impl Shell {
         window: &Window,
         cx: &gpui::App,
     ) -> impl IntoElement {
-        let layout = Layout::of(window.viewport_size().width, main.nav.is_some());
+        let layout = Layout::of(window.viewport_size().width, main.pane_open());
         let fit = PaneFit {
             back: main
                 .nav
@@ -2127,6 +2154,17 @@ impl Shell {
                 }
             }
         });
+        let pane = match &main.settings {
+            Some(view) => Some(settings::render(
+                view,
+                PaneFit { back: None, ..fit },
+                layout.covering(),
+                &self.settings.trap,
+                &self.handle,
+                cx,
+            )),
+            None => pane,
+        };
         let (covering, beside) = if layout.covering() {
             (pane, None)
         } else {
@@ -2446,6 +2484,11 @@ impl PaletteState {
     }
 }
 
+#[derive(Clone, Copy)]
+struct SettingsKeys {
+    covering: bool,
+}
+
 struct PaletteGate {
     open: bool,
     blocked: bool,
@@ -2468,6 +2511,7 @@ struct Keys {
     in_main: bool,
     epics: Option<EpicKeys>,
     shown: Shown,
+    settings: Option<SettingsKeys>,
     clear_selection: Option<Intent>,
     create: Option<CreateView>,
     filters_enabled: bool,
@@ -2547,6 +2591,14 @@ impl Keys {
             }
             return;
         }
+        if let Some(settings) = self.settings
+            && settings.covering
+        {
+            if keystroke.key == "escape" && !modified {
+                self.close_settings(cx);
+            }
+            return;
+        }
         if self.shown.board && self.press_on_cards(keystroke, window, cx) {
             return;
         }
@@ -2557,6 +2609,10 @@ impl Keys {
             .focused(cx)
             .is_some_and(|focused| focused.is_focused(window) && a11y::text_input_focused(window))
         {
+            return;
+        }
+        if self.settings.is_some() && keystroke.key == "escape" && self.takes_escape(window) {
+            self.close_settings(cx);
             return;
         }
         match (self.epics, self.shown.board) {
@@ -2643,6 +2699,16 @@ impl Keys {
             cx.stop_propagation();
         }
         handled
+    }
+
+    fn takes_escape(&self, window: &Window) -> bool {
+        let inside = a11y::focused_id(window).is_some_and(|id| id.starts_with(settings::PREFIX));
+        inside || (self.clear_selection.is_none() && !self.closes_a_tip(window))
+    }
+
+    fn close_settings(&self, cx: &mut gpui::App) {
+        self.handle.send(Intent::CloseSettings);
+        cx.stop_propagation();
     }
 
     fn step_sidebar(&self, down: bool, window: &mut Window, cx: &mut gpui::App) {
@@ -2923,7 +2989,7 @@ impl Render for Shell {
             self.drawer.hide();
         }
         let covering = main_of(&self.snapshot)
-            .is_some_and(|main| Layout::of(width, main.nav.is_some()).covering());
+            .is_some_and(|main| Layout::of(width, main.pane_open()).covering());
         let shell = cx.weak_entity();
         self.count_tip.focus(self.count_focus.is_focused(window));
         let message = self.message_line(cx);

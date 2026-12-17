@@ -38,5 +38,6 @@ pub use port::{
 pub use queue::Queued;
 pub use text::words;
 pub use time::{
-    civil_from_days, days_from_civil, format_jira_time, parse_jira_day, parse_jira_time,
+    civil_from_days, days_from_civil, format_jira_time, parse_jira_day, parse_jira_millis,
+    parse_jira_time,
 };

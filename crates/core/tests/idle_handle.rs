@@ -10,7 +10,7 @@ use j4m_core::ports::JiraConnector;
 use j4m_core::snapshot::Screen;
 use j4m_core::test_support::{
     FakeConnector, FakeCredentialStore, GatedClock, KeychainMode, ManualClock, MemoryConfig,
-    TEST_EMAIL, TEST_SITE, TEST_TOKEN,
+    MemoryCopyFolder, TEST_EMAIL, TEST_SITE, TEST_TOKEN,
 };
 use j4m_core::{Core, CoreHandle, DebugOverrides, Intent, Ports};
 use jira_api::local_jira::FakeJira;
@@ -41,6 +41,7 @@ fn started_with(
         connector,
         credentials: Arc::new(FakeCredentialStore::new(KeychainMode::Works)),
         config,
+        copy_folder: Arc::new(MemoryCopyFolder::new()),
         clock: clock.clone(),
         overrides: DebugOverrides::default(),
     })

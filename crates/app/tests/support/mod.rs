@@ -11,27 +11,30 @@ pub mod screen_fields;
 pub mod values;
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use async_channel::Sender;
 use gpui::{
-    AppContext as _, Entity, Focusable as _, KeyDownEvent, KeyUpEvent, Keystroke, Role,
+    App, AppContext as _, Entity, Focusable as _, KeyDownEvent, KeyUpEvent, Keystroke, Role, Task,
     TestAppContext, VisualTestContext,
 };
 use gpui_component::Root;
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::theme::{Theme, ThemeMode};
 use j4m_app::a11y::{Node, query};
+use j4m_app::folder_picker::FolderPicker;
 use j4m_app::opener::{OpenFailed, Opener};
 use j4m_app::strings;
 use j4m_app::views::shell::Shell;
 use j4m_core::test_support::{
     FakeConnector, FakeCredentialStore, KeychainMode, MachineTime, ManualClock, MemoryConfig,
-    StoreHold, StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, arranged_stores, jira_with_open_issues,
-    requests_of, start_core,
+    MemoryCopyFolder, StoreHold, StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, arranged_stores,
+    jira_with_open_issues, requests_of, start_core,
 };
 use j4m_core::{Config, CoreHandle, Intent, Snapshot, View};
 use jira_api::JiraError;
@@ -49,6 +52,43 @@ pub const EMAIL: &str = TEST_EMAIL;
 pub const TOKEN: &str = TEST_TOKEN;
 pub const ROW_LINE: f32 = 36.;
 pub const SECTION_LINE: f32 = 40.;
+
+#[derive(Default)]
+pub struct FakePicker {
+    calls: AtomicUsize,
+    waiting: Mutex<Vec<Sender<Option<PathBuf>>>>,
+}
+
+impl FakePicker {
+    pub fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
+    pub fn answer(&self, folder: Option<&str>) {
+        let waiting = self
+            .waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        waiting
+            .unwrap()
+            .send_blocking(folder.map(PathBuf::from))
+            .unwrap();
+    }
+}
+
+impl FolderPicker for FakePicker {
+    fn pick(&self, cx: &mut App) -> Task<Option<PathBuf>> {
+        let (sender, answer) = async_channel::bounded(1);
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(sender);
+        cx.background_executor()
+            .spawn(async move { answer.recv().await.ok().flatten() })
+    }
+}
 
 #[derive(Default)]
 pub struct RecordingOpener {
@@ -97,9 +137,11 @@ impl Opener for RecordingOpener {
 pub struct Rig {
     pub handle: Rc<CoreHandle>,
     pub opener: Arc<RecordingOpener>,
+    pub picker: Arc<FakePicker>,
     pub jira: FakeJira,
     pub keychain: Arc<FakeCredentialStore>,
     pub config: Arc<MemoryConfig>,
+    pub folder: Arc<MemoryCopyFolder>,
     pub clock: Arc<ManualClock>,
     pub connector: Arc<FakeConnector>,
     holds: Vec<StoreHold>,
@@ -145,6 +187,7 @@ pub fn saved_config(project: Option<&str>) -> Config {
         email: EMAIL.to_string(),
         last_project: project.map(str::to_string),
         last_view: project.map(|_| View::Issues),
+        copy_folder: None,
         boards: std::collections::BTreeMap::new(),
     }
 }
@@ -222,13 +265,18 @@ impl Setup {
             self.jira.clone(),
             self.other_sites,
         ));
+        let folder = Arc::new(MemoryCopyFolder::new());
         let clock = Arc::new(ManualClock::new());
         let rig = Rig {
-            handle: Rc::new(start_core(&keychain, &config, &clock, &connector, None)),
+            handle: Rc::new(start_core(
+                &keychain, &config, &folder, &clock, &connector, None,
+            )),
             opener: Arc::new(RecordingOpener::default()),
+            picker: Arc::new(FakePicker::default()),
             jira: self.jira,
             keychain,
             config,
+            folder,
             clock,
             connector,
             holds,
@@ -250,7 +298,8 @@ impl Rig {
         while still < 20 && Instant::now() < deadline {
             sleep(Duration::from_millis(3));
             let now = self.handle.revision();
-            let held = self.keychain.held_calls() + self.config.held_calls();
+            let held =
+                self.keychain.held_calls() + self.config.held_calls() + self.folder.held_calls();
             still = if now == seen && self.handle.waits_only_on(held) {
                 still + 1
             } else {
@@ -272,9 +321,10 @@ impl Rig {
         cx.update(j4m_app::app::init);
         let handle = Rc::clone(&self.handle);
         let opener = Arc::clone(&self.opener);
+        let picker = Arc::clone(&self.picker);
         let mut shell = None;
         let (_, window) = cx.add_window_view(|window, cx| {
-            let view = cx.new(|cx| Shell::new(handle, opener, window, cx));
+            let view = cx.new(|cx| Shell::new(handle, opener, picker, window, cx));
             shell = Some(view.clone());
             Root::new(view, window, cx)
         });
@@ -313,20 +363,26 @@ impl Rig {
         let Rig {
             handle,
             opener,
+            picker,
             jira,
             keychain,
             config,
+            folder,
             clock,
             connector,
             ..
         } = self;
         drop(handle);
         let rig = Rig {
-            handle: Rc::new(start_core(&keychain, &config, &clock, &connector, None)),
+            handle: Rc::new(start_core(
+                &keychain, &config, &folder, &clock, &connector, None,
+            )),
             opener,
+            picker,
             jira,
             keychain,
             config,
+            folder,
             clock,
             connector,
             holds: Vec::new(),

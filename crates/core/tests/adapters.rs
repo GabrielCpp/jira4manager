@@ -13,6 +13,7 @@ fn sample() -> Config {
         email: "boss@acme.test".to_owned(),
         last_project: Some("PLAT".to_owned()),
         last_view: Some(View::Issues),
+        copy_folder: None,
         boards: BTreeMap::new(),
     }
 }
@@ -65,6 +66,7 @@ fn config_file_locate_prefers_the_override_dir() {
     let overrides = DebugOverrides {
         session: None,
         config_dir: Some(PathBuf::from("/tmp/j4m-override")),
+        folder_picker: None,
     };
     let located = ConfigFile::locate(&overrides).unwrap();
     assert_eq!(
@@ -85,6 +87,7 @@ fn debug_overrides_return_a_session_when_all_three_are_set() {
     assert_eq!(session.email, "boss@acme.test");
     assert_eq!(session.token.expose(), "secret");
     assert_eq!(overrides.config_dir, None);
+    assert_eq!(overrides.folder_picker, None);
 }
 
 #[test]
@@ -102,6 +105,16 @@ fn debug_overrides_return_the_config_dir_when_set() {
         DebugOverrides::from_lookup(lookup(&[("JIRA4MANAGER_CONFIG_DIR", "/tmp/j4m-config")]));
     assert_eq!(overrides.config_dir, Some(PathBuf::from("/tmp/j4m-config")));
     assert_eq!(overrides.session, None);
+}
+
+#[test]
+fn debug_overrides_return_the_folder_picker_pipe_when_set() {
+    let overrides =
+        DebugOverrides::from_lookup(lookup(&[("JIRA4MANAGER_FOLDER_PICKER", "/tmp/j4m-pipe")]));
+    assert_eq!(
+        overrides.folder_picker,
+        Some(PathBuf::from("/tmp/j4m-pipe"))
+    );
 }
 
 fn file_with(bytes: &str) -> (tempfile::TempDir, ConfigFile) {
@@ -225,6 +238,7 @@ fn the_system_clock_answers_an_offset_within_a_day_of_utc() {
 
 fn with_boards(boards: &[(&str, u64)]) -> Config {
     Config {
+        copy_folder: None,
         boards: remembered_boards(boards),
         ..sample()
     }
@@ -251,6 +265,47 @@ fn config_file_round_trips_the_chosen_board_of_each_project() {
     assert!(text.contains("[boards]"), "{text}");
     assert!(text.contains("MULTI = 5"), "{text}");
     assert!(!text.to_lowercase().contains("token"));
+}
+
+#[test]
+fn config_file_round_trips_the_copy_folder_untrimmed_beside_the_boards() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = ConfigFile::in_dir(dir.path().to_path_buf());
+    let saved = Config {
+        copy_folder: Some("/home/ana/notes ".into()),
+        ..with_boards(&[("CASE", 2)])
+    };
+
+    file.save(&saved).unwrap();
+
+    assert_eq!(file.load().unwrap(), Some(saved));
+}
+
+#[cfg(unix)]
+#[test]
+fn config_file_round_trips_a_copy_folder_whose_name_is_not_text() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = ConfigFile::in_dir(dir.path().to_path_buf());
+    let folder = std::ffi::OsString::from_vec(b"/home/ana/notes-\xff".to_vec());
+    let saved = Config {
+        copy_folder: Some(folder.into()),
+        ..with_boards(&[("CASE", 2)])
+    };
+
+    file.save(&saved).unwrap();
+
+    assert_eq!(file.load().unwrap(), Some(saved));
+}
+
+#[test]
+fn config_file_reads_an_empty_copy_folder_as_none() {
+    let loaded = loaded_text(&format!("{ACCOUNT}copy_folder = \"\"\n"))
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(loaded.copy_folder, None);
 }
 
 #[test]

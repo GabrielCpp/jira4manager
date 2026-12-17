@@ -6,6 +6,7 @@ const SITE: &str = "JIRA4MANAGER_SITE";
 const EMAIL: &str = "JIRA4MANAGER_EMAIL";
 const TOKEN: &str = "JIRA4MANAGER_TOKEN";
 const CONFIG_DIR: &str = "JIRA4MANAGER_CONFIG_DIR";
+const FOLDER_PICKER: &str = "JIRA4MANAGER_FOLDER_PICKER";
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct DebugSession {
@@ -27,6 +28,7 @@ impl std::fmt::Debug for DebugSession {
 pub struct DebugOverrides {
     pub session: Option<DebugSession>,
     pub config_dir: Option<PathBuf>,
+    pub folder_picker: Option<PathBuf>,
 }
 
 impl DebugOverrides {
@@ -47,6 +49,7 @@ impl DebugOverrides {
         Self {
             session,
             config_dir: non_empty(CONFIG_DIR).map(PathBuf::from),
+            folder_picker: non_empty(FOLDER_PICKER).map(PathBuf::from),
         }
     }
 }

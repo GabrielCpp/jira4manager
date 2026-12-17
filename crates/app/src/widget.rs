@@ -1,6 +1,7 @@
 use std::ops::Range;
 use std::rc::Rc;
 
+use accesskit::Live;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AccessibleAction, AnyElement, App, ClickEvent, Div, Entity, FocusHandle, Focusable as _,
@@ -17,7 +18,7 @@ use gpui_component::input::{
 use gpui_component::spinner::Spinner;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, Size, v_flex,
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, Size, h_flex, v_flex,
 };
 
 use crate::a11y::{self, Handler, Node};
@@ -171,6 +172,49 @@ fn track_focus(
 #[must_use]
 pub fn button(id: &str, label: &str) -> Btn {
     base_button(id, label, Variant::Plain, Role::Button)
+}
+
+#[must_use]
+pub fn switch_colors(on: bool, cx: &App) -> (Hsla, Hsla) {
+    let theme = cx.theme();
+    let track = if on {
+        theme.primary
+    } else {
+        theme.muted_foreground
+    };
+    (track, theme.background)
+}
+
+#[must_use]
+pub fn switch_row(id: &str, label: &str, on: bool, busy: bool, cx: &App) -> Btn {
+    let (track, thumb_color) = switch_colors(on, cx);
+    let thumb = div().size(px(SWITCH_THUMB)).rounded_full().bg(thumb_color);
+    let pill = h_flex()
+        .flex_none()
+        .w(px(SWITCH_TRACK))
+        .p(px(2.))
+        .rounded_full()
+        .bg(track)
+        .when(on, gpui::Styled::justify_end)
+        .child(thumb);
+    let body = h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .py_1()
+        .child(
+            div()
+                .min_w_0()
+                .whitespace_normal()
+                .child(SharedString::from(label.to_owned())),
+        )
+        .child(pill);
+    button(id, label)
+        .role(Role::Switch)
+        .toggled(on)
+        .pending(busy)
+        .body(body)
 }
 
 #[must_use]
@@ -455,7 +499,7 @@ impl Btn {
             button = button.toggled(toggled);
         }
         if self.pending {
-            button = button.icon(Spinner::new().with_size(Size::XSmall));
+            button = spinning(button);
         } else if let Some(path) = &self.mark {
             a11y::update(&self.id, |node| node.mark = Some(path.to_string()));
             button = button.icon(Icon::empty().path(path.clone()));
@@ -501,6 +545,12 @@ impl Btn {
         }
         button
     }
+}
+
+fn spinning(button: Button) -> Button {
+    Aria(button.icon(Spinner::new().with_size(Size::XSmall)))
+        .a11y_synthetic_children(|tree| tree.parent_node().set_busy())
+        .0
 }
 
 fn in_set(button: Button, place: Option<(usize, usize)>) -> Button {
@@ -965,6 +1015,8 @@ impl RenderOnce for Row {
 
 const ACCENT: u32 = 0x007c_6cf0;
 const POPOVER_MARGIN: f32 = 96.;
+const SWITCH_TRACK: f32 = 36.;
+const SWITCH_THUMB: f32 = 16.;
 
 #[must_use]
 pub fn accent_color() -> Hsla {
@@ -1138,16 +1190,31 @@ pub fn region_of(base: Div, id: &str, label: &str, role: Role) -> Stateful<Div> 
 #[must_use]
 pub fn busy(element: Stateful<Div>, id: &str, on: bool) -> Stateful<Div> {
     a11y::update(id, |node| node.pending = on);
+    claim_states(element, id)
+}
+
+fn claim_states(element: Stateful<Div>, id: &str) -> Stateful<Div> {
+    let id = id.to_owned();
     element.a11y_synthetic_children(move |tree| {
-        if on {
-            tree.parent_node().set_busy();
-        }
+        a11y::update(&id, |entry| a11y::write_states(entry, tree.parent_node()));
     })
 }
 
 #[must_use]
 pub fn note(id: &str, role: Role, text: &str) -> Stateful<Div> {
     region(id, text, role).child(SharedString::from(text.to_owned()))
+}
+
+#[must_use]
+pub fn live_note(id: &str, role: Role, text: &str) -> Stateful<Div> {
+    let element = note(id, role, text);
+    let live = match role {
+        Role::Alert => Live::Assertive,
+        Role::Status => Live::Polite,
+        _ => return element,
+    };
+    a11y::update(id, |node| node.live = Some(live));
+    claim_states(element, id)
 }
 
 #[must_use]

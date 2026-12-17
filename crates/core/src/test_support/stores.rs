@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -6,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use jira_api::Token;
 
 use crate::config_store::{Config, ConfigError, ConfigStore};
+use crate::copy_folder::{CopyError, CopyFile, CopyFolder, Verdict};
 use crate::credential_store::{CredentialStore, KeychainError};
 
 #[must_use]
@@ -315,6 +317,137 @@ impl ConfigStore for MemoryConfig {
         inner.config = Some(config.clone());
         inner.saves.push(config.clone());
         Ok(())
+    }
+}
+
+pub const TEST_HOME: &str = "/home/ana";
+
+#[derive(Default)]
+struct Folders {
+    refused: Vec<PathBuf>,
+    unwritable: Vec<String>,
+    judged: Vec<(PathBuf, String)>,
+    written: Vec<(PathBuf, CopyFile)>,
+    judge_holds: Vec<Gate>,
+    write_holds: Vec<Gate>,
+    blocked: Blocked,
+}
+
+#[derive(Default)]
+pub struct MemoryCopyFolder {
+    inner: Mutex<Folders>,
+}
+
+impl MemoryCopyFolder {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Folders> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn refuse(&self, folder: impl Into<PathBuf>) {
+        self.lock().refused.push(folder.into());
+    }
+
+    pub fn refuse_writes(&self, path: &str) {
+        self.lock().unwritable.push(path.to_owned());
+    }
+
+    #[must_use]
+    pub fn judged(&self) -> Vec<(PathBuf, String)> {
+        self.lock().judged.clone()
+    }
+
+    #[must_use]
+    pub fn written(&self) -> Vec<(PathBuf, CopyFile)> {
+        self.lock().written.clone()
+    }
+
+    #[must_use]
+    pub fn written_paths(&self) -> Vec<String> {
+        let inner = self.lock();
+        inner
+            .written
+            .iter()
+            .map(|(_, file)| file.path.clone())
+            .collect()
+    }
+
+    #[must_use]
+    pub fn text_of(&self, path: &str) -> Option<String> {
+        let inner = self.lock();
+        let found = inner
+            .written
+            .iter()
+            .rev()
+            .find(|(_, file)| file.path == path);
+        found.map(|(_, file)| file.text.clone())
+    }
+
+    #[must_use]
+    pub fn hold_judge(&self) -> StoreHold {
+        let (hold, gate) = gate();
+        self.lock().judge_holds.push(gate);
+        hold
+    }
+
+    #[must_use]
+    pub fn hold_write(&self) -> StoreHold {
+        let (hold, gate) = gate();
+        self.lock().write_holds.push(gate);
+        hold
+    }
+
+    #[must_use]
+    pub fn held_calls(&self) -> u64 {
+        self.lock().blocked.count()
+    }
+}
+
+impl CopyFolder for MemoryCopyFolder {
+    fn judge(&self, folder: &Path, site: &str) -> Verdict {
+        let held = {
+            let mut inner = self.lock();
+            let held = inner.judge_holds.pop();
+            inner.blocked.admit(held)
+        };
+        wait_on(held);
+        let mut inner = self.lock();
+        inner.judged.push((folder.to_path_buf(), site.to_owned()));
+        if inner.refused.iter().any(|refused| refused == folder) {
+            Verdict::Refused
+        } else {
+            Verdict::Accepted
+        }
+    }
+
+    fn write(&self, folder: &Path, _site: &str, files: &[CopyFile]) -> Result<(), CopyError> {
+        let held = {
+            let mut inner = self.lock();
+            let held = inner.write_holds.pop();
+            inner.blocked.admit(held)
+        };
+        wait_on(held);
+        let mut inner = self.lock();
+        let mut outcome = Ok(());
+        for file in files {
+            if inner.unwritable.contains(&file.path) {
+                outcome = Err(CopyError::Unwritable {
+                    path: file.path.clone(),
+                    reason: "the folder is read-only".to_owned(),
+                });
+            } else {
+                inner.written.push((folder.to_path_buf(), file.clone()));
+            }
+        }
+        outcome
+    }
+
+    fn home(&self) -> Option<PathBuf> {
+        Some(PathBuf::from(TEST_HOME))
     }
 }
 

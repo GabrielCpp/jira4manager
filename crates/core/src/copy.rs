@@ -1657,6 +1657,19 @@ pub fn locked_label(name: &str, value: &str) -> String {
     format!("{name}: {value}, locked. Opens the issue in the browser")
 }
 
+pub const NOTHING_KEPT: &str = "Nothing is kept on this computer.";
+pub const NO_FOLDER: &str = "No folder chosen";
+pub const HOLDS_WHAT_WAS_SHOWN: &str =
+    "It holds the issues the app has shown you, not the whole project.";
+pub const INDEX_NOT_RANKED: &str =
+    "epics/index.md does not follow Jira's rank order, because the order could not be read.";
+pub const NOT_ENCRYPTED: &str = "Not encrypted: anyone who can open this folder can read it.";
+
+#[must_use]
+pub fn pick_an_empty_folder(shown: &str) -> String {
+    format!("Pick an empty folder. {shown} holds files the app did not write.")
+}
+
 #[cfg(test)]
 mod tests {
     use crate::state::kept_list::Extent;

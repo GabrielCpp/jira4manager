@@ -364,7 +364,7 @@ fn a_click_on_blank_space_outside_the_board_keeps_focus_away_from_a_moved_card(
     ui.press("shift-right");
     settled(&mut ui, &first);
 
-    ui.click_blank_above("sign-out");
+    ui.click_blank_above("settings");
 
     assert_ne!(ui.focused_id(), Some(card(&first)));
 
@@ -373,7 +373,7 @@ fn a_click_on_blank_space_outside_the_board_keeps_focus_away_from_a_moved_card(
     ui.press("shift-right");
     settled(&mut ui, &first);
     ui.focus_node("message-dismiss");
-    ui.click_blank_above("sign-out");
+    ui.click_blank_above("settings");
     ui.advance(copy::FAILURE_TIME);
 
     assert_eq!(ui.message(), None);

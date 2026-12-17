@@ -124,7 +124,7 @@ J4M_FAKE_ARGS="--scenario open-issues=1000" scripts/headless-app.sh
 
 `J4M_FAKE_ARGS` passes extra arguments to the fake. `J4M_SCROLL=<n>` sends `n` wheel clicks over the list and saves `02b-scrolled.png`. XTest wheel buttons do not move the list under Xvfb today, so a scroll check needs another route.
 
-`scripts/atspi-ids.sh` checks what a screen reader sees. It starts the app on `:98` with a private D-Bus session and the accessibility bus, and fails when a region of the first screen has no `accessible_id` over AT-SPI. Rows, headings and notes get their id from the same `region_of` call. It needs `at-spi2-core` and `python3-gi`.
+The app's book checks what a screen reader gets. A play reads every control by its `accessible_id` over AT-SPI, and it fails when a text the book marks `announced` is silent, is heard twice or has the wrong urgency. `HearTheSettingsMessagesOnce` plays that for the Settings pane, at 1280 and at 900 wide. No script in this repository checks it.
 
 The machine needs `xvfb`, `imagemagick`, `x11-utils` (for `xwininfo`), `mesa-vulkan-drivers`, `libxkbcommon-x11-0`, `dbus`, `libglib2.0-bin`, `at-spi2-core`, `gnome-keyring`, `python3-gi` and `gir1.2-atspi-2.0`. It also needs `xdotool`, or `python3` with `libXtst6` and `libX11-6` for the `scripts/xdo.py` fallback. The script does not hide the Vulkan driver today. A window that draws fully transparent on a software Vulkan setup needs `VK_ICD_FILENAMES` pointed at an empty file by hand.
 

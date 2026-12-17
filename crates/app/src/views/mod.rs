@@ -45,6 +45,7 @@ pub mod refused_filter;
 pub mod scroll_bar;
 pub mod selection;
 pub mod session;
+pub mod settings;
 pub mod shell;
 pub mod sidebar;
 pub mod status_change;

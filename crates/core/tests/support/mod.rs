@@ -7,6 +7,7 @@ pub mod epics;
 pub mod large;
 pub mod property;
 pub mod search;
+pub mod settings;
 pub mod values;
 
 use std::fs::File;

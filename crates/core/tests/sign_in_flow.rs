@@ -341,6 +341,7 @@ fn saved_account_only() -> j4m_core::Config {
         email: TEST_EMAIL.to_string(),
         last_project: None,
         last_view: None,
+        copy_folder: None,
         boards: std::collections::BTreeMap::new(),
     }
 }
@@ -614,6 +615,7 @@ fn a_keychain_that_cannot_store_keeps_its_earlier_entry_and_the_earlier_config()
         email: "old@example.com".to_string(),
         last_project: Some("OLD".to_string()),
         last_view: Some(View::Issues),
+        copy_folder: None,
         boards: std::collections::BTreeMap::new(),
     };
     let harness = CoreHarness::builder()

@@ -18,6 +18,7 @@ fn keyboard_tab_reaches_every_project_switch_group_header_and_issue_row(cx: &mut
         expected[..3],
         ["project-CASE", "project-CASE-issues", "project-CASE-epics"]
     );
+    expected.push("settings".to_string());
     expected.push("sign-out".to_string());
     expected.push("refresh".to_string());
     expected.extend(

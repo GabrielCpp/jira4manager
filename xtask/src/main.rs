@@ -57,7 +57,8 @@ async fn fake_jira(args: FakeJiraArgs) -> Result<()> {
     let listener = tokio::net::TcpListener::bind((args.bind.as_str(), args.port))
         .await
         .with_context(|| format!("cannot listen on {}:{}", args.bind, args.port))?;
-    eprintln!("fake-jira listening on {}:{}", args.bind, args.port);
+    let bound = listener.local_addr().context("fake-jira has no address")?;
+    eprintln!("fake-jira listening on {}:{}", args.bind, bound.port());
     http::serve(listener, fake)
         .await
         .context("fake-jira stopped")

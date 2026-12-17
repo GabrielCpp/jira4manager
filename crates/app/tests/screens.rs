@@ -30,7 +30,7 @@ use j4m_app::views::progress_bar::{done_color, in_progress_color, track_color};
 use j4m_app::views::shell::Shell;
 use j4m_app::widget::{
     accent_color, danger_text, highlight_ring, mark_color, quiet_text, ring_color, selected_tint,
-    success_text,
+    success_text, switch_colors,
 };
 use j4m_core::snapshot::{
     BoardContent, BoardIntent, BoardTab, ChildrenView, EpicParts, EpicsContent, FilterBarView,
@@ -47,7 +47,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 238] = [
+const STATES: [&str; 244] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -286,8 +286,17 @@ const STATES: [&str; 238] = [
     "board-filters-720",
     "board-640x480",
     "backlog-640x480",
+    "settings-off",
+    "settings-choosing",
+    "settings-on",
+    "settings-refused",
+    "settings-closed",
+    "settings-on-720",
 ];
 const LONG_NAME_LENGTH: usize = 255;
+const COPY_FOLDER: &str = "/home/ana/notes/jira";
+const LONG_COPY_FOLDER: &str =
+    "/home/ana/work/artifacts/planning/jira4manager/checkout-and-payments/kept-copy-of-issues";
 const GOTO_UNKNOWN_KEY: &str = "CASE-999999";
 const GOTO_BESIDE_KEY: &str = "CASE-777777";
 const GOTO_ELSEWHERE_KEY: &str = "CASE1-2";
@@ -2158,6 +2167,40 @@ fn shows_the_list(rig: &support::Rig, state: &str) -> bool {
         )
 }
 
+fn open_settings(rig: &support::Rig, state: &str) {
+    rig.handle.send(Intent::OpenSettings);
+    rig.quiet();
+    let folder = match state {
+        "settings-on" | "settings-on-720" => Some(COPY_FOLDER),
+        "settings-refused" => Some(LONG_COPY_FOLDER),
+        _ => None,
+    };
+    if folder.is_none() && state != "settings-choosing" {
+        return;
+    }
+    rig.handle.send(Intent::PressKeepCopy);
+    rig.quiet();
+    let Some(folder) = folder else { return };
+    if state == "settings-refused" {
+        rig.folder.refuse(folder);
+    }
+    rig.handle.send(Intent::FolderPicked {
+        folder: Some(PathBuf::from(folder)),
+    });
+    rig.quiet();
+}
+
+fn opens_a_panel(rig: &support::Rig, state: &str) -> bool {
+    if state.starts_with("palette-") {
+        open_palette(rig, state);
+    } else if state.starts_with("settings-") {
+        open_settings(rig, state);
+    } else {
+        return false;
+    }
+    true
+}
+
 fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if state == "sign-in" {
         return None;
@@ -2195,8 +2238,7 @@ fn reach(rig: &support::Rig, state: &str) -> Option<Held> {
     if shows_the_list(rig, state) {
         return None;
     }
-    if state.starts_with("palette-") {
-        open_palette(rig, state);
+    if opens_a_panel(rig, state) {
         return None;
     }
     if state.starts_with("goto-") {
@@ -2472,11 +2514,12 @@ fn capture_then<T>(
     });
     let handle = Rc::clone(&rig.handle);
     let opener = Arc::clone(&rig.opener);
+    let picker = Arc::clone(&rig.picker);
     let (width, height) = window_size(state);
     let mut shell = None;
     let window = cx
         .open_window(size(px(width), px(height)), |window, app| {
-            let view = app.new(|cx| Shell::new(handle, opener, window, cx));
+            let view = app.new(|cx| Shell::new(handle, opener, picker, window, cx));
             shell = Some(view.clone());
             app.new(|cx| Root::new(view, window, cx))
         })
@@ -2530,6 +2573,11 @@ fn capture_then<T>(
     if state == "epic-child-remove-hovered" {
         draw(&mut cx, window.into());
         move_pointer(&mut cx, window.into(), hovered_line_centre());
+    }
+    if state == "settings-closed" {
+        draw(&mut cx, window.into());
+        rig.handle.send(Intent::CloseSettings);
+        rig.quiet();
     }
     let image = draw(&mut cx, window.into());
     if let Some(top) = top {
@@ -2965,6 +3013,31 @@ fn focus_ring_meets_the_non_text_contrast_floor_in_both_themes() {
                 ratio >= 3.0,
                 "{label} in the {name} theme has contrast {ratio}"
             );
+        }
+    }
+}
+
+#[test]
+fn the_settings_switch_meets_the_non_text_contrast_floor_in_both_themes() {
+    let text_system = text_system();
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
+        gpui_platform::current_headless_renderer()
+    });
+    cx.update(init);
+    for (name, mode) in THEMES {
+        for on in [false, true] {
+            let (track, thumb, ground) = cx.update(|app| {
+                Theme::change(mode, None, app);
+                let (track, thumb) = switch_colors(on, app);
+                (track, thumb, app.theme().background)
+            });
+            for (label, color, under) in [("track", track, ground), ("thumb", thumb, track)] {
+                let ratio = contrast(color, under);
+                assert!(
+                    ratio >= 3.0,
+                    "the switch {label} with on {on} in the {name} theme has contrast {ratio}"
+                );
+            }
         }
     }
 }

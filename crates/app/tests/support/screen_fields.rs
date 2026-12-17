@@ -146,6 +146,7 @@ fn extended(mut rig: Rig, changes: ScreenChanges) -> Rig {
         connector: Arc::new(jira),
         credentials: rig.keychain.clone(),
         config: rig.config.clone(),
+        copy_folder: rig.folder.clone(),
         clock: rig.clock.clone(),
         overrides: DebugOverrides::default(),
     }));

@@ -1208,6 +1208,51 @@ fn a_refresh_whose_filter_read_fails_keeps_the_rows_under_the_failure() {
 }
 
 #[test]
+fn a_board_reload_that_lands_after_the_failed_filter_read_keeps_the_failure() {
+    let (fake, rank) = ranked();
+    let harness = backlog_open(&fake, "CASE1");
+    fault(&fake, 400, 0);
+    fake.refuse_next(Call::Filter, 500);
+    let reload = fake.hold(Call::Boards);
+
+    harness.send(Intent::Refresh);
+    await_sent(&harness, Call::Filter, 1);
+    harness.settle();
+    reload.release();
+    settle_refresh(&harness);
+
+    assert_eq!(kanban_keys(&harness), three(&rank));
+    assert_eq!(board_sync(&harness), Some(Indicator::RefreshFailed));
+    assert!(backlog_view(&harness).banner.is_some());
+}
+
+#[test]
+fn a_board_reload_that_rereads_the_list_drops_the_earlier_failure() {
+    let (fake, rank) = ranked();
+    let harness = backlog_open(&fake, "CASE1");
+    fault(&fake, 400, 0);
+    fake.refuse_next(Call::Filter, 500);
+    let reload = fake.hold(Call::Boards);
+
+    harness.send(Intent::Refresh);
+    await_sent(&harness, Call::Filter, 1);
+    harness.settle();
+    let columns: [(&str, &[&str]); 2] =
+        [("Backlog", &["To Do", "In Progress"]), ("Done", &["Done"])];
+    set_boards(
+        &fake,
+        "CASE1",
+        vec![BoardDef::new(2, BOARD, "kanban", &columns)],
+    );
+    reload.release();
+    settle_refresh(&harness);
+
+    assert!(kanban_keys(&harness).contains(&rank.started));
+    assert_eq!(board_sync(&harness), Some(Indicator::Updated));
+    assert_eq!(backlog_view(&harness).banner, None);
+}
+
+#[test]
 fn opening_falling_back_and_retrying_send_only_reads() {
     let (fake, _) = ranked();
     let harness = backlog_open(&fake, "CASE1");

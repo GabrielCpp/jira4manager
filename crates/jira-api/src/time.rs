@@ -85,9 +85,32 @@ pub fn parse_jira_time(text: &str) -> Option<i64> {
     Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second - offset)
 }
 
+#[must_use]
+pub fn parse_jira_millis(text: &str) -> Option<i64> {
+    let seconds = parse_jira_time(text)?;
+    let fraction = text.split_once('.').map_or("", |(_, fraction)| fraction);
+    let millis: String = fraction
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .chain("000".chars())
+        .take(3)
+        .collect();
+    Some(seconds * 1_000 + digits(&millis)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_keeps_its_milliseconds() {
+        let second = parse_jira_millis("2026-11-19T09:00:11+0000").unwrap();
+        for (written, millis) in [(".5", 500), (".05", 50), (".123", 123), (".1234", 123)] {
+            let text = format!("2026-11-19T10:00:11{written}+0100");
+            assert_eq!(parse_jira_millis(&text), Some(second + millis), "{text}");
+        }
+        assert_eq!(parse_jira_millis("soon"), None);
+    }
 
     #[test]
     fn the_epoch_day_is_zero() {

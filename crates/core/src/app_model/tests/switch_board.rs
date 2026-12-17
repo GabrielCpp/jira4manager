@@ -486,6 +486,7 @@ fn each_pick_of_another_board_saves_every_projects_choice_and_nothing_else_does(
         cmds.iter()
             .filter_map(|cmd| match cmd {
                 Cmd::SaveConfig(Config {
+                    copy_folder: None,
                     boards,
                     last_project,
                     ..
