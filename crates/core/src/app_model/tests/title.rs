@@ -10,7 +10,7 @@ use crate::copy;
 use crate::snapshot::{Intent, MessageView, RowView, Screen, TitleControl};
 
 const OLD: &str = "Summary of A-1";
-const NEW: &str = "Fix login page";
+pub(super) const NEW: &str = "Fix login page";
 const NOW: i64 = 1_000_000;
 
 fn answer_read(model: &mut AppModel, generation: u64, result: Result<IssueDetail, JiraError>) {
@@ -26,7 +26,7 @@ fn open(model: &mut AppModel, key: &str, title: &str) {
     answer_read(model, generation, Ok(screen_holding(key, title)));
 }
 
-fn ready() -> AppModel {
+pub(super) fn ready() -> AppModel {
     let mut model = settled(&["A-1", "A-2"]);
     model.set_now(NOW);
     open(&mut model, "A-1", OLD);
@@ -52,18 +52,18 @@ fn submit(model: &mut AppModel, key: &str, text: &str) -> Vec<Cmd> {
     )
 }
 
-fn save(model: &mut AppModel, key: &str, text: &str) -> Vec<Cmd> {
+pub(super) fn save(model: &mut AppModel, key: &str, text: &str) -> Vec<Cmd> {
     start(model, key);
     submit(model, key, text)
 }
 
-fn saving() -> AppModel {
+pub(super) fn saving() -> AppModel {
     let mut model = ready();
     save(&mut model, "A-1", NEW);
     model
 }
 
-fn sent(model: &mut AppModel, key: &str, result: Result<(), JiraError>) -> Vec<Cmd> {
+pub(super) fn sent(model: &mut AppModel, key: &str, result: Result<(), JiraError>) -> Vec<Cmd> {
     model.update(Msg::TitleSent {
         epoch: model.epoch,
         key: key.to_owned(),

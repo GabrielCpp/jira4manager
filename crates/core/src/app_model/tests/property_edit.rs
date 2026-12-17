@@ -216,7 +216,7 @@ pub(super) fn ready_with(values: &Value) -> AppModel {
     model
 }
 
-fn ready() -> AppModel {
+pub(super) fn ready() -> AppModel {
     ready_with(&values())
 }
 
@@ -245,7 +245,7 @@ pub(super) fn choose(model: &mut AppModel, token: &str) -> Vec<Cmd> {
     )
 }
 
-fn pick(model: &mut AppModel, field: &str, token: &str) -> Vec<Cmd> {
+pub(super) fn pick(model: &mut AppModel, field: &str, token: &str) -> Vec<Cmd> {
     open_field(model, field);
     choose(model, token)
 }

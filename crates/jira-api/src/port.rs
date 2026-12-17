@@ -46,28 +46,19 @@ pub const EPIC_ROW_FIELDS: [&str; 4] = ["summary", "status", "assignee", "update
 
 pub const PROGRESS_FIELDS: [&str; 2] = ["status", "parent"];
 
-pub const CHILD_FIELDS: [&str; 4] = ["summary", "status", "issuetype", "assignee"];
+pub const CHILD_FIELDS: [&str; 5] = ["summary", "status", "issuetype", "assignee", "updated"];
 
-pub const CANDIDATE_FIELDS: [&str; 6] = [
+pub const CANDIDATE_FIELDS: [&str; 7] = [
     "summary",
     "status",
     "issuetype",
     "assignee",
     "parent",
     "labels",
+    "updated",
 ];
 
 pub const MEMBERSHIP_FIELDS: [&str; 3] = ["parent", "status", "updated"];
-
-pub const CARD_FIELDS: [&str; 7] = [
-    "summary",
-    "status",
-    "issuetype",
-    "priority",
-    "assignee",
-    "parent",
-    "labels",
-];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CardList {
@@ -703,15 +694,6 @@ mod tests {
     }
 
     #[test]
-    fn a_card_asks_for_the_row_fields_without_the_change_time() {
-        let without_updated: Vec<&str> = ROW_FIELDS
-            .into_iter()
-            .filter(|field| *field != "updated")
-            .collect();
-        assert_eq!(CARD_FIELDS.to_vec(), without_updated);
-    }
-
-    #[test]
     fn the_open_epics_search_leaves_out_done_and_orders_by_key() {
         assert_eq!(
             query(PortScope::OpenEpics).jql(),
@@ -750,7 +732,8 @@ mod tests {
                 "issuetype",
                 "assignee",
                 "parent",
-                "labels"
+                "labels",
+                "updated"
             ]
         );
     }
@@ -811,7 +794,7 @@ mod tests {
         );
         assert_eq!(
             children.fields(),
-            ["summary", "status", "issuetype", "assignee"]
+            ["summary", "status", "issuetype", "assignee", "updated"]
         );
     }
 

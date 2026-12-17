@@ -166,6 +166,11 @@ pub fn ranked_epics(project: &str, type_ids: &[String]) -> String {
 }
 
 #[must_use]
+pub fn by_keys(keys: &[String]) -> String {
+    format!("key in ({}) ORDER BY key ASC", keys.join(", "))
+}
+
+#[must_use]
 pub fn value_clauses(values: &Picks) -> Vec<String> {
     let mut clauses = Vec::new();
     clauses.extend(epic_clause(values));
@@ -295,6 +300,13 @@ mod tests {
 
     fn palette_jql(typed: &str) -> Option<String> {
         PaletteQuery::read("CASE", typed).map(|query| query.jql())
+    }
+
+    #[test]
+    fn a_read_by_keys_lists_each_key_in_key_order() {
+        let keys = vec!["CASE-2".to_owned(), "OPS-7".to_owned()];
+
+        assert_eq!(by_keys(&keys), "key in (CASE-2, OPS-7) ORDER BY key ASC");
     }
 
     #[test]

@@ -9,7 +9,6 @@ use crate::copy;
 use crate::jql::PaletteQuery;
 use crate::snapshot::{Intent, IssueOption, ListNote, NoteKind, PaletteMode, RowGroup, ViewKind};
 use crate::state::board::BoardResult;
-use crate::state::filter::is_epic_type;
 use crate::state::go_to_issue::{self, Lookup, Search};
 use crate::state::groups::ListKind;
 use crate::state::navigation::{Start, project_of};
@@ -552,8 +551,7 @@ impl AppModel {
         if self.place != Place::Main {
             return Vec::new();
         }
-        let epic =
-            self.is_epic(&row.key) || row.fields.issuetype.as_ref().is_some_and(is_epic_type);
+        let epic = self.is_epic_row(row);
         let shown = self.pane.as_ref().is_some_and(|pane| pane.key == row.key)
             && self.epic_pane.is_some() == epic;
         if shown {

@@ -381,6 +381,35 @@ impl KeptList<ListQuery> {
     }
 }
 
+pub trait AnsweredList {
+    fn awaits(&self, generation: u64, token: Option<&str>) -> bool;
+    fn held(&self, generation: u64) -> Vec<&IssueRow>;
+    fn all_held(&self) -> Vec<&IssueRow>;
+    fn on_screen(&self) -> Vec<&IssueRow>;
+}
+
+impl<Q> AnsweredList for KeptList<Q> {
+    fn awaits(&self, generation: u64, token: Option<&str>) -> bool {
+        self.lists()
+            .any(|list| list.generation == generation && list.awaits(token))
+    }
+
+    fn held(&self, generation: u64) -> Vec<&IssueRow> {
+        self.lists()
+            .filter(|list| list.generation == generation)
+            .flat_map(PagedList::listed)
+            .collect()
+    }
+
+    fn all_held(&self) -> Vec<&IssueRow> {
+        self.lists().flat_map(PagedList::listed).collect()
+    }
+
+    fn on_screen(&self) -> Vec<&IssueRow> {
+        self.lists().flat_map(|list| list.rows.rows()).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,6 +444,18 @@ mod tests {
         let (mut kept, _) = KeptList::started(query(), 1);
         kept.page(1, None, landed(Some("t1")));
         kept
+    }
+
+    #[test]
+    fn an_answered_list_holds_the_rows_of_one_generation_and_awaits_its_token() {
+        let kept = shown_with_rows();
+
+        assert!(kept.awaits(1, Some("t1")));
+        assert!(!kept.awaits(1, None));
+        assert!(!kept.awaits(2, Some("t1")));
+        assert_eq!(kept.held(1).len(), 100);
+        assert_eq!(kept.held(2).len(), 0);
+        assert_eq!(kept.all_held().len(), 100);
     }
 
     #[test]

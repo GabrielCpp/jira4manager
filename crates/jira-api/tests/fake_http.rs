@@ -995,7 +995,7 @@ async fn the_candidate_search_and_the_membership_read_are_recorded_by_their_fiel
         "/rest/api/3/search/jql",
         Some(json!({
             "jql": jql,
-            "fields": ["summary", "status", "issuetype", "assignee", "parent", "labels"],
+            "fields": ["summary", "status", "issuetype", "assignee", "parent", "labels", "updated"],
         })),
     )
     .await;

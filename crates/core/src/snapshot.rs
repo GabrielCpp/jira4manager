@@ -154,6 +154,7 @@ pub struct SettingsView {
     pub on: bool,
     pub busy: bool,
     pub folder: String,
+    pub write_failed: Option<String>,
     pub refusal: Option<String>,
     pub focus: SettingsFocus,
 }

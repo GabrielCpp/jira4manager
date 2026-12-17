@@ -4,7 +4,7 @@ use std::io::{ErrorKind, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::copy_folder::{CopyError, CopyFile, CopyFolder, Verdict};
+use crate::copy_folder::{CopyError, CopyFile, CopyFolder, Verdict, Wrote};
 use crate::state::copy_file;
 
 const FRONT_LIMIT: u64 = 64 * 1024;
@@ -36,13 +36,10 @@ impl DiskCopyFolder {
         }
     }
 
-    fn write_one(&self, folder: &Path, site: &str, file: &CopyFile) -> Result<(), CopyError> {
+    fn write_one(&self, folder: &Path, site: &str, file: &CopyFile) -> Result<Wrote, CopyError> {
         let unwritable = |error: std::io::Error| CopyError::Unwritable {
             path: file.path.clone(),
             reason: error.to_string(),
-        };
-        let not_ours = || CopyError::NotOurs {
-            path: file.path.clone(),
         };
         let mut parent = folder.to_path_buf();
         let mut names = file.path.split('/').peekable();
@@ -54,7 +51,7 @@ impl DiskCopyFolder {
             }
             match fs::symlink_metadata(&target) {
                 Ok(held) if held.is_dir() => {}
-                Ok(_) => return Err(not_ours()),
+                Ok(_) => return Ok(Wrote::Skipped),
                 Err(error) if error.kind() == ErrorKind::NotFound => {
                     if let Err(error) = fs::create_dir(&target)
                         && error.kind() != ErrorKind::AlreadyExists
@@ -68,7 +65,7 @@ impl DiskCopyFolder {
         }
         match fs::symlink_metadata(&target) {
             Ok(held) if held.is_file() && is_ours(&target, site) => {}
-            Ok(_) => return Err(not_ours()),
+            Ok(_) => return Ok(Wrote::Skipped),
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(unwritable(error)),
         }
@@ -82,7 +79,7 @@ impl DiskCopyFolder {
             }
             return Err(unwritable(error));
         }
-        Ok(())
+        Ok(Wrote::Written)
     }
 }
 
@@ -148,15 +145,16 @@ impl CopyFolder for DiskCopyFolder {
         }
     }
 
-    fn write(&self, folder: &Path, site: &str, files: &[CopyFile]) -> Result<(), CopyError> {
-        let mut first = Ok(());
-        for file in files {
-            let written = self.write_one(folder, site, file);
-            if first.is_ok() {
-                first = written;
-            }
-        }
-        first
+    fn write(
+        &self,
+        folder: &Path,
+        site: &str,
+        files: &[CopyFile],
+    ) -> Vec<Result<Wrote, CopyError>> {
+        files
+            .iter()
+            .map(|file| self.write_one(folder, site, file))
+            .collect()
     }
 
     fn home(&self) -> Option<PathBuf> {

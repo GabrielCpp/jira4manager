@@ -7,6 +7,7 @@ use crate::state::comment::{Comments, CommentsState};
 use crate::state::content_edit::SaveKey;
 use crate::state::detail_pane::{Crumb, Loaded, PARENT_ID, Pane, ReadState};
 use crate::state::epic_list::EpicPane;
+use crate::state::filter::is_epic_type;
 use crate::state::issue_list::read_as;
 use crate::state::left_saves::LeftFailure;
 use crate::state::navigation::{Navigation, Start, project_of};
@@ -339,6 +340,10 @@ impl AppModel {
                 .epic_memories
                 .values()
                 .any(|memory| memory.held_row(key).is_some())
+    }
+
+    pub(super) fn is_epic_row(&self, row: &IssueRow) -> bool {
+        self.is_epic(&row.key) || row.fields.issuetype.as_ref().is_some_and(is_epic_type)
     }
 
     pub(super) fn write_confirmed(&mut self, key: &str, field: &str, updated: i64) -> Vec<Cmd> {

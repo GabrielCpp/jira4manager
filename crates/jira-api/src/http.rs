@@ -21,8 +21,8 @@ use crate::model::{
     Transitions, TypeStatuses,
 };
 use crate::port::{
-    AssignableIn, BacklogSearch, BoardIssueQuery, CARD_FIELDS, JiraApi, LABEL_PAGE_SIZE, PAGE_SIZE,
-    PRIORITY_PAGE_SIZE, SectionQuery, SprintStates,
+    AssignableIn, BacklogSearch, BoardIssueQuery, JiraApi, LABEL_PAGE_SIZE, PAGE_SIZE,
+    PRIORITY_PAGE_SIZE, ROW_FIELDS, SectionQuery, SprintStates,
 };
 
 const MAX_ATTEMPTS: u32 = 4;
@@ -420,7 +420,7 @@ impl JiraApi for HttpJira {
         next_page_token: Option<&str>,
     ) -> Result<SearchPage, JiraError> {
         let jql = Some(query.jql());
-        self.token_list(&query.path(), jql, &CARD_FIELDS, next_page_token)
+        self.token_list(&query.path(), jql, &ROW_FIELDS, next_page_token)
             .await
     }
 

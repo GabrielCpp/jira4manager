@@ -29,7 +29,7 @@ use crate::config_store::{Config, ConfigError, ConfigStore, SaveFailure};
 use crate::copy::NO_ANSWER_TIME;
 use crate::copy_folder::{CopyFolder, Verdict};
 use crate::credential_store::{CredentialStore, KeychainError};
-use crate::jql::{ListQuery, PaletteQuery, ranked_epics};
+use crate::jql::{ListQuery, PaletteQuery, by_keys, ranked_epics};
 use crate::ports::JiraConnector;
 use crate::snapshot::{CoreEvent, Intent, ListId, Snapshot};
 use crate::state::backlog::{BacklogAnswer, HeadLists, section_heads};
@@ -39,6 +39,7 @@ use crate::state::board::{
 };
 use crate::state::board_query::BoardQuery;
 use crate::state::comment::{CommentGather, CommentList};
+use crate::state::copy_index::RankedList;
 use crate::state::detail_pane::PARENT_ID;
 use crate::state::filter::{
     epic_type_ids, is_standard, lacks_levels, levelled_epic_types, levelled_types,
@@ -65,7 +66,7 @@ pub struct Ports {
 }
 
 pub struct CoreHandle {
-    messages: Sender<Msg>,
+    messages: Sender<Posted>,
     snapshots: Receiver<Snapshot>,
     events: Receiver<CoreEvent>,
     latest: Arc<Mutex<Snapshot>>,
@@ -74,9 +75,19 @@ pub struct CoreHandle {
     runtime: Option<Runtime>,
 }
 
-fn post(messages: &Sender<Msg>, outstanding: &AtomicU64, msg: Msg) {
+struct Posted {
+    msg: Msg,
+    asked: Option<u64>,
+}
+
+tokio::task_local! {
+    static ASKED: u64;
+}
+
+fn post(messages: &Sender<Posted>, outstanding: &AtomicU64, msg: Msg) {
+    let asked = ASKED.try_with(|asked| *asked).ok();
     outstanding.fetch_add(1, Ordering::SeqCst);
-    if messages.try_send(msg).is_err() {
+    if messages.try_send(Posted { msg, asked }).is_err() {
         outstanding.fetch_sub(1, Ordering::SeqCst);
     }
 }
@@ -137,6 +148,7 @@ const PEOPLE_PAGES: usize = 400;
 const VALUE_PAGES: usize = 400;
 const RANK_FIELDS: [&str; 1] = ["status"];
 const RANK_PAGE_SIZE: u32 = 1000;
+const STORY_READ_KEYS: usize = 100;
 const KEYLESS: &str = "keyless:";
 
 #[derive(Debug, Clone, Copy)]
@@ -184,7 +196,7 @@ struct Executor {
     values: Mutex<HashMap<Pill, tokio::task::AbortHandle>>,
     session: Mutex<Vec<tokio::task::AbortHandle>>,
     labels: Mutex<Arc<OnceCell<Vec<String>>>>,
-    messages: Sender<Msg>,
+    messages: Sender<Posted>,
     outstanding: Arc<AtomicU64>,
     events: Sender<CoreEvent>,
     config_serial: AtomicU64,
@@ -225,7 +237,7 @@ pub struct Core;
 impl Core {
     #[must_use]
     pub fn start(ports: Ports) -> CoreHandle {
-        let (messages, inbox) = async_channel::unbounded::<Msg>();
+        let (messages, inbox) = async_channel::unbounded::<Posted>();
         let (snapshot_tx, snapshots) = async_channel::unbounded();
         let (event_tx, events) = async_channel::unbounded();
         let mut model = AppModel::new(ports.overrides.session.clone());
@@ -265,9 +277,9 @@ impl Core {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone();
-            while let Ok(msg) = inbox.recv().await {
+            while let Ok(Posted { msg, asked }) = inbox.recv().await {
                 model.set_now(executor.ports.clock.now_unix());
-                let cmds = model.update(msg);
+                let cmds = model.answered(msg, asked);
                 let snapshot = model.snapshot();
                 if snapshot != last {
                     *published.lock().unwrap_or_else(PoisonError::into_inner) = snapshot.clone();
@@ -276,7 +288,7 @@ impl Core {
                 }
                 counter.fetch_add(1, Ordering::SeqCst);
                 for cmd in cmds {
-                    executor.dispatch(cmd);
+                    executor.dispatch(cmd, model.clock());
                 }
                 unfinished.fetch_sub(1, Ordering::SeqCst);
             }
@@ -304,7 +316,7 @@ fn keychain_task(
 }
 
 impl Executor {
-    fn dispatch(self: &Arc<Self>, cmd: Cmd) {
+    fn dispatch(self: &Arc<Self>, cmd: Cmd, asked: u64) {
         let pages = matches!(cmd, Cmd::LoadIssues { .. });
         let list = match &cmd {
             Cmd::ListPage { list, .. } => Some(*list),
@@ -352,7 +364,7 @@ impl Executor {
         let tracked = cmd.uses_jira();
         let executor = Arc::clone(self);
         let handle = tokio::spawn(counted(&self.outstanding, async move {
-            executor.execute(cmd).await;
+            ASKED.scope(asked, executor.execute(cmd)).await;
         }));
         if tracked {
             let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
@@ -597,29 +609,87 @@ impl Executor {
                 let written = self
                     .blocking(move || port.write(&folder, &site, &files))
                     .await;
-                match written {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => tracing::warn!(%error, "the copy was not written whole"),
-                    Err(error) => tracing::warn!(%error, "the copy was not written"),
+                let outcomes = match written {
+                    Ok(outcomes) => outcomes,
+                    Err(error) => {
+                        tracing::warn!(%error, "the copy was not written");
+                        Vec::new()
+                    }
+                };
+                let refused = outcomes.iter().filter(|outcome| outcome.is_err()).count();
+                if let Some(Err(error)) = outcomes.iter().find(|outcome| outcome.is_err()) {
+                    tracing::warn!(%error, refused, "the copy was not written whole");
                 }
-                self.send(Msg::CopyWritten { serial });
+                self.send(Msg::CopyWritten { serial, outcomes });
             }
             Cmd::RankEpics {
                 epoch,
                 serial,
-                project,
-                type_ids,
-                keys,
+                lists,
             } => {
-                let result = self.rank_epics(&project, &type_ids, keys).await;
+                let result = self.rank_lists(lists).await;
                 self.send(Msg::EpicsRanked {
                     epoch,
                     serial,
                     result,
                 });
             }
+            Cmd::ReadStories {
+                epoch,
+                serial,
+                answer,
+                keys,
+            } => {
+                let result = self.read_stories(keys).await;
+                self.send(Msg::StoriesRead {
+                    epoch,
+                    serial,
+                    answer,
+                    result,
+                });
+            }
             other => self.execute_pane(other).await,
         }
+    }
+
+    async fn rank_lists(&self, lists: Vec<RankedList>) -> Result<Vec<String>, JiraError> {
+        let mut ranks = Vec::new();
+        for list in lists {
+            ranks.extend(
+                self.rank_epics(&list.project, &list.type_ids, list.keys)
+                    .await?,
+            );
+        }
+        Ok(ranks)
+    }
+
+    async fn read_stories(
+        &self,
+        keys: Vec<String>,
+    ) -> Result<HashMap<String, Option<String>>, JiraError> {
+        let api = self.api()?;
+        let mut stories = HashMap::new();
+        for chunk in keys.chunks(STORY_READ_KEYS) {
+            let jql = by_keys(chunk);
+            let mut token: Option<String> = None;
+            loop {
+                let page = self
+                    .with_wait(Backoff::AsAsked, || {
+                        api.search_jql(&jql, &MEMBERSHIP_FIELDS, PAGE_SIZE, token.as_deref())
+                    })
+                    .await?;
+                let (rows, next) = token_page(page);
+                for row in rows {
+                    let epic = row.fields.parent.map(|parent| parent.key);
+                    stories.insert(row.key, epic);
+                }
+                match next {
+                    Some(next) => token = Some(next),
+                    None => break,
+                }
+            }
+        }
+        Ok(stories)
     }
 
     async fn rank_epics(

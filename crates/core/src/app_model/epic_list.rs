@@ -731,27 +731,32 @@ impl AppModel {
         self.live_load().map(|live| (live.activity, live.memory))
     }
 
-    pub(super) fn listed_epics(&self) -> (Vec<IssueRow>, Vec<String>) {
+    pub(super) fn listed_epics(&self) -> Vec<IssueRow> {
         let Some(memory) = self.shown_epics() else {
-            return (Vec::new(), Vec::new());
+            return Vec::new();
         };
         let shown = self.shown_epic_rows(memory);
         let mut wanted: HashSet<&str> = shown.rows().map(|row| row.key.as_str()).collect();
-        let rows = [ListKind::Open, ListKind::Done]
+        [ListKind::Open, ListKind::Done]
             .into_iter()
             .flat_map(|kind| memory.rows(kind))
             .filter(|row| wanted.remove(row.key.as_str()))
-            .map(|row| {
-                let mut filed = row.clone();
-                self.jira_time(row).clone_into(&mut filed.fields.updated);
-                filed
-            })
-            .collect();
-        let type_ids = match &memory.types {
+            .cloned()
+            .collect()
+    }
+
+    pub(super) fn epic_type_ids(&self) -> Vec<String> {
+        let Some(memory) = self
+            .current
+            .as_ref()
+            .and_then(|project| self.epic_memories.get(project))
+        else {
+            return Vec::new();
+        };
+        match &memory.types {
             TypeSet::Found(ids) => ids.clone(),
             TypeSet::None => Vec::new(),
-        };
-        (rows, type_ids)
+        }
     }
 
     fn shown_epics(&self) -> Option<&EpicsMemory> {

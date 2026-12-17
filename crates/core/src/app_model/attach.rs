@@ -4,7 +4,7 @@ use jira_api::{
 
 use super::issue_lists::refused_view;
 use super::list_end::{added_among, candidates_end, page_cmds};
-use super::membership::{Joining, ParentEnd, parent_save, under};
+use super::membership::{Joining, ParentEnd, moved_as_read, parent_save, under};
 use super::{AppModel, Cmd, Msg, PageQuery, Place};
 use crate::copy;
 use crate::snapshot::{CandidateRow, CandidatesView, Intent, ListEnd, ListId, TextBoxView};
@@ -569,12 +569,11 @@ impl AppModel {
         let sent = attach.confirmed_at.unwrap_or(self.now);
         let (end, toast) = match result {
             Ok(read) => {
-                let parent = read.fields.parent;
+                let mut moved = moved_as_read(&attach.row, &read);
+                let parent = moved.fields.parent.clone();
                 self.candidate_parent(&attach.row, parent.as_ref());
-                let status = read.fields.status;
+                let status = moved.fields.status.clone();
                 let updated = parse_jira_time(&read.fields.updated).unwrap_or(sent);
-                let mut moved = under(&attach.row, parent.clone());
-                moved.fields.status = status.clone();
                 moved.fields.updated = format_jira_time(updated);
                 let from = attach.row.fields.status.clone();
                 self.shift_member(

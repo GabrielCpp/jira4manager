@@ -165,8 +165,35 @@ fn is_word(token: &Token, expected: &str) -> bool {
     matches!(token, Token::Word(word) if word.eq_ignore_ascii_case(expected))
 }
 
+const STANDARD_TYPES: [&str; 3] = ["Bug", "Story", "Task"];
+
+fn expand_standard_types(tokens: &[Token]) -> Vec<Token> {
+    let mut expanded = Vec::with_capacity(tokens.len());
+    let mut at = 0;
+    while at < tokens.len() {
+        let call = is_word(&tokens[at], "standardIssueTypes")
+            && tokens.get(at + 1) == Some(&Token::Op("("))
+            && tokens.get(at + 2) == Some(&Token::Op(")"));
+        if call {
+            expanded.push(Token::Op("("));
+            for (index, name) in STANDARD_TYPES.iter().enumerate() {
+                if index > 0 {
+                    expanded.push(Token::Op(","));
+                }
+                expanded.push(Token::Word((*name).to_string()));
+            }
+            expanded.push(Token::Op(")"));
+            at += 3;
+        } else {
+            expanded.push(tokens[at].clone());
+            at += 1;
+        }
+    }
+    expanded
+}
+
 pub fn parse(text: &str) -> Result<Query, JqlError> {
-    let tokens = tokenize(text)?;
+    let tokens = expand_standard_types(&tokenize(text)?);
     let split = tokens
         .windows(2)
         .position(|pair| is_word(&pair[0], "order") && is_word(&pair[1], "by"));
@@ -520,6 +547,14 @@ mod tests {
             JqlError::Invalid(message) => message,
             other => panic!("{text} gave {other:?}"),
         }
+    }
+
+    #[test]
+    fn standard_issue_types_stand_for_the_three_working_types() {
+        let filter = only_filter("issuetype in standardIssueTypes()");
+        assert_eq!(filter.field, Field::IssueType);
+        assert_eq!(filter.cmp, Cmp::In);
+        assert_eq!(filter.values, ["Bug", "Story", "Task"]);
     }
 
     fn only_filter(text: &str) -> Filter {

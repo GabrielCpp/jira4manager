@@ -24,7 +24,7 @@ pub mod test_support;
 pub use clock::Clock;
 pub use config::{DebugOverrides, DebugSession};
 pub use config_store::{Config, ConfigError, ConfigStore, SaveFailure, View};
-pub use copy_folder::{CopyError, CopyFile, CopyFolder, Verdict};
+pub use copy_folder::{CopyError, CopyFile, CopyFolder, Verdict, Wrote};
 pub use credential_store::{CredentialStore, KeychainError};
 pub use jira_api::shows_atlassian_suffix;
 pub use ports::JiraConnector;

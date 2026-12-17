@@ -16,7 +16,7 @@ use crate::snapshot::{
 };
 use crate::test_rows::status;
 
-const LOOSE: &str = "A-12";
+pub(super) const LOOSE: &str = "A-12";
 const MOVED: &str = "A-31";
 
 fn target_rows() -> Vec<IssueRow> {
@@ -47,7 +47,7 @@ fn opened_on(target: Vec<IssueRow>, others: Vec<IssueRow>) -> AppModel {
     pane_with(all, target, false)
 }
 
-fn opened() -> AppModel {
+pub(super) fn opened() -> AppModel {
     opened_on(target_rows(), other_rows())
 }
 
@@ -219,7 +219,7 @@ pub(super) fn choose(model: &mut AppModel, key: &str) -> Vec<Cmd> {
     )
 }
 
-fn pick(model: &mut AppModel, key: &str) -> Vec<Cmd> {
+pub(super) fn pick(model: &mut AppModel, key: &str) -> Vec<Cmd> {
     listing(model, candidates());
     choose(model, key)
 }
@@ -231,7 +231,11 @@ fn attach_of(cmds: &[Cmd]) -> Option<(String, String)> {
     })
 }
 
-fn edit_answered(model: &mut AppModel, key: &str, result: Result<(), JiraError>) -> Vec<Cmd> {
+pub(super) fn edit_answered(
+    model: &mut AppModel,
+    key: &str,
+    result: Result<(), JiraError>,
+) -> Vec<Cmd> {
     model.update(Msg::AttachSent {
         epoch: model.epoch,
         key: key.to_owned(),
@@ -239,7 +243,11 @@ fn edit_answered(model: &mut AppModel, key: &str, result: Result<(), JiraError>)
     })
 }
 
-fn read_answered(model: &mut AppModel, key: &str, result: Result<IssueRow, JiraError>) -> Vec<Cmd> {
+pub(super) fn read_answered(
+    model: &mut AppModel,
+    key: &str,
+    result: Result<IssueRow, JiraError>,
+) -> Vec<Cmd> {
     model.update(Msg::MembershipRead {
         epoch: model.epoch,
         key: key.to_owned(),

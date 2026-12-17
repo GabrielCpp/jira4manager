@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use j4m_core::adapters::DiskCopyFolder;
-use j4m_core::{CopyError, CopyFile, CopyFolder as _, Verdict};
+use j4m_core::{CopyError, CopyFile, CopyFolder as _, Verdict, Wrote};
 use tempfile::TempDir;
 
 const SITE: &str = "https://acme-labs.atlassian.net";
@@ -149,9 +149,9 @@ fn a_leftover_partial_file_does_not_stop_a_later_write() {
     let leftover = format!(".jira4manager-{}-0.part", std::process::id());
     put(dir.path(), &leftover, "cut off");
 
-    DiskCopyFolder::new()
-        .write(dir.path(), SITE, &[file("index.md", &ours())])
-        .unwrap();
+    let written = DiskCopyFolder::new().write(dir.path(), SITE, &[file("index.md", &ours())]);
+
+    assert_eq!(written, vec![Ok(Wrote::Written)]);
 
     assert_eq!(held(dir.path())["index.md"], ours().into_bytes());
     assert_eq!(held(dir.path())[leftover.as_str()], b"cut off");
@@ -251,9 +251,9 @@ fn a_write_replaces_its_own_paths_and_leaves_every_other_file() {
         file("epics/index.md", &format!("{}- [a](a/epic.md)\n", ours())),
     ];
 
-    DiskCopyFolder::new()
-        .write(dir.path(), SITE, &files)
-        .unwrap();
+    let written = DiskCopyFolder::new().write(dir.path(), SITE, &files);
+
+    assert_eq!(written, vec![Ok(Wrote::Written), Ok(Wrote::Written)]);
 
     let after = held(dir.path());
     assert_eq!(after["epics/CASE-9/epic.md"], ours().into_bytes());
@@ -276,11 +276,37 @@ fn a_write_replaces_its_own_paths_and_leaves_every_other_file() {
 #[test]
 fn a_write_skips_a_path_that_is_not_ours_and_goes_on() {
     let dir = TempDir::new().unwrap();
-    let outside = TempDir::new().unwrap();
     put(dir.path(), "epics/CASE-1/epic.md", "mine");
-    symlink(outside.path(), dir.path().join("epics/CASE-2")).unwrap();
+    put(
+        dir.path(),
+        "epics/index.md",
+        "---\nsource: jira\nsite: https://other.atlassian.net\n---\n",
+    );
     let files = [
         file("epics/CASE-1/epic.md", &ours()),
+        file("epics/index.md", &ours()),
+        file("epics/CASE-3/epic.md", &ours()),
+    ];
+
+    let written = DiskCopyFolder::new().write(dir.path(), SITE, &files);
+
+    assert_eq!(
+        written,
+        vec![Ok(Wrote::Skipped), Ok(Wrote::Skipped), Ok(Wrote::Written)]
+    );
+    let after = held(dir.path());
+    assert_eq!(after["epics/CASE-1/epic.md"], b"mine");
+    assert_eq!(after["epics/CASE-3/epic.md"], ours().into_bytes());
+}
+
+#[test]
+fn a_link_or_a_file_where_a_folder_belongs_is_left_and_the_rest_goes_on() {
+    let dir = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    put(dir.path(), "epics/CASE-1", "mine");
+    symlink(outside.path(), dir.path().join("epics/CASE-2")).unwrap();
+    let files = [
+        file("epics/CASE-1/stories/CASE-5/story.md", &ours()),
         file("epics/CASE-2/epic.md", &ours()),
         file("epics/CASE-3/epic.md", &ours()),
     ];
@@ -289,12 +315,10 @@ fn a_write_skips_a_path_that_is_not_ours_and_goes_on() {
 
     assert_eq!(
         written,
-        Err(CopyError::NotOurs {
-            path: "epics/CASE-1/epic.md".to_owned()
-        })
+        vec![Ok(Wrote::Skipped), Ok(Wrote::Skipped), Ok(Wrote::Written)]
     );
     let after = held(dir.path());
-    assert_eq!(after["epics/CASE-1/epic.md"], b"mine");
+    assert_eq!(after["epics/CASE-1"], b"mine");
     assert_eq!(after["epics/CASE-3/epic.md"], ours().into_bytes());
     assert_eq!(held(outside.path()), BTreeMap::new());
 }
@@ -306,6 +330,6 @@ fn a_folder_that_is_gone_is_not_made_again() {
 
     let written = DiskCopyFolder::new().write(&gone, SITE, &[file("epics/index.md", &ours())]);
 
-    assert!(matches!(written, Err(CopyError::Unwritable { .. })));
+    assert!(matches!(written[..], [Err(CopyError::Unwritable { .. })]));
     assert!(!gone.exists());
 }

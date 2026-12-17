@@ -94,14 +94,19 @@ impl AppModel {
 
     pub(super) fn settings_view(&self) -> Option<SettingsView> {
         let pane = self.settings.as_ref()?;
-        let folder = match &self.kept_copy {
-            KeptCopy::On { folder, .. } => shown_path(folder, self.home.as_deref()),
-            _ => copy::NO_FOLDER.to_owned(),
+        let keeping = self.kept_copy.keeping();
+        let folder = match keeping {
+            Some(keeping) => shown_path(keeping.folder(), self.home.as_deref()),
+            None => copy::NO_FOLDER.to_owned(),
         };
+        let write_failed = keeping
+            .filter(|keeping| keeping.write_failed())
+            .map(|_| copy::copy_not_written(&folder));
         Some(SettingsView {
-            on: matches!(self.kept_copy, KeptCopy::On { .. }),
+            on: keeping.is_some(),
             busy: matches!(self.kept_copy, KeptCopy::Choosing { .. }),
             folder,
+            write_failed,
             refusal: pane.refusal.clone(),
             focus: pane.focus,
         })

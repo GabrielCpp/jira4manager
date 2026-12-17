@@ -8,6 +8,7 @@ use jira_api::{
 
 use super::{AppModel, Cmd, DeleteReason, Msg, Opened, PageQuery};
 use crate::copy;
+use crate::copy_folder::{CopyFile, Wrote};
 use crate::jql::ListQuery;
 use crate::snapshot::{
     GroupView, HeaderView, Indicator, Intent, IssuesState as Shown, MainView, PaneView,
@@ -16,6 +17,7 @@ use crate::snapshot::{
 use crate::snapshot::{ListId, ViewKind};
 use crate::state::groups::{Category, ListKind};
 use crate::state::issue_filter::IssueFilter;
+use crate::state::kept_copy::{Keeping, KeptCopy};
 use crate::test_rows::{row_with, status};
 
 fn head_count(head: &crate::snapshot::GroupHead) -> usize {
@@ -328,6 +330,29 @@ fn model() -> AppModel {
     let mut model = AppModel::new(None);
     sign_in(&mut model);
     model
+}
+
+fn turn_copy_on(model: &mut AppModel) {
+    let site = "https://jira.example".to_owned();
+    let keeping = Keeping::new(1, "/notes".into(), site, false);
+    model.kept_copy = KeptCopy::On(Box::new(keeping));
+}
+
+fn copied(model: &mut AppModel, mut cmds: Vec<Cmd>) -> Vec<CopyFile> {
+    let mut files = Vec::new();
+    while let Some(cmd) = cmds.pop() {
+        if let Cmd::WriteCopy {
+            serial,
+            files: written,
+            ..
+        } = cmd
+        {
+            let outcomes = vec![Ok(Wrote::Written); written.len()];
+            files.extend(written);
+            cmds.extend(model.update(Msg::CopyWritten { serial, outcomes }));
+        }
+    }
+    files
 }
 
 fn settled(keys: &[&str]) -> AppModel {

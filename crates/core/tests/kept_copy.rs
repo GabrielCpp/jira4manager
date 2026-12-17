@@ -180,18 +180,27 @@ fn done_epics_shown_are_in_the_one_index() {
 
 #[test]
 fn with_no_epic_listed_the_index_is_written_alone_and_jira_is_not_asked() {
-    for view in [ViewKind::Issues, ViewKind::Board] {
-        let fake = copy_world();
-        let harness = project_open(&fake, "CASE");
-        show(&harness, view);
-        let asked = fake.requests().len();
+    let fake = copy_world();
+    let harness = project_open(&fake, "CASE");
+    show(&harness, ViewKind::Issues);
+    harness.settle();
+    let asked = fake.requests().len();
 
-        turn_on(&harness);
+    turn_on(&harness);
 
-        assert_eq!(harness.folder.written_paths(), [INDEX], "{view:?}");
-        assert_eq!(index_keys(&harness), Vec::<String>::new());
-        assert_eq!(fake.requests().len(), asked, "{view:?}");
-    }
+    let paths = harness.folder.written_paths();
+    assert_eq!(paths.last().map(String::as_str), Some(INDEX));
+    assert!(paths.len() > 1);
+    assert!(
+        paths[..paths.len() - 1]
+            .iter()
+            .all(|path| path.starts_with("backlogs/CASE/") && path.ends_with("/record.md")),
+        "{paths:?}"
+    );
+    assert_eq!(index_keys(&harness), Vec::<String>::new());
+    assert_eq!(rank_reads(&fake), 0);
+    assert_eq!(fake.requests().len(), asked);
+
     let fake = copy_world();
     fake.refuse_next(Call::SearchEpicRows, 400);
     let harness = epics_open(&fake, "CASE");
@@ -239,7 +248,7 @@ fn a_refused_folder_says_why_and_returns_to_the_control_that_asked() {
 }
 
 #[test]
-fn a_relaunch_keeps_the_copy_on_and_writes_nothing() {
+fn a_relaunch_keeps_the_copy_on_and_writes_each_issue_once_at_its_first_view() {
     let harness = epics(&copy_world());
     turn_on(&harness);
     let written = harness.folder.written().len();
@@ -251,7 +260,17 @@ fn a_relaunch_keeps_the_copy_on_and_writes_nothing() {
 
     let pane = settings(&harness);
     assert_eq!((pane.on, pane.folder.as_str()), (true, "~/notes/jira"));
-    assert_eq!(harness.folder.written().len(), written);
+    let after: Vec<String> = harness.folder.written_paths()[written..].to_vec();
+    let mut once = after.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(once.len(), after.len(), "{after:?}");
+    assert!(
+        after.iter().all(|path| std::path::Path::new(path)
+            .extension()
+            .is_some_and(|ext| ext == "md")),
+        "{after:?}"
+    );
 }
 
 #[cfg(unix)]

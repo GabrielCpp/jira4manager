@@ -47,7 +47,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 244] = [
+const STATES: [&str; 245] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -290,6 +290,7 @@ const STATES: [&str; 244] = [
     "settings-choosing",
     "settings-on",
     "settings-refused",
+    "settings-write-failed",
     "settings-closed",
     "settings-on-720",
 ];
@@ -2171,7 +2172,7 @@ fn open_settings(rig: &support::Rig, state: &str) {
     rig.handle.send(Intent::OpenSettings);
     rig.quiet();
     let folder = match state {
-        "settings-on" | "settings-on-720" => Some(COPY_FOLDER),
+        "settings-on" | "settings-on-720" | "settings-write-failed" => Some(COPY_FOLDER),
         "settings-refused" => Some(LONG_COPY_FOLDER),
         _ => None,
     };
@@ -2183,6 +2184,9 @@ fn open_settings(rig: &support::Rig, state: &str) {
     let Some(folder) = folder else { return };
     if state == "settings-refused" {
         rig.folder.refuse(folder);
+    }
+    if state == "settings-write-failed" {
+        rig.folder.refuse_writes("epics/index.md");
     }
     rig.handle.send(Intent::FolderPicked {
         folder: Some(PathBuf::from(folder)),

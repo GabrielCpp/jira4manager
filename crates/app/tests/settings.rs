@@ -49,6 +49,7 @@ fn shown(ui: &mut Ui<'_>) -> Vec<&'static str> {
         "settings-holds",
         "settings-not-encrypted",
         "settings-refused",
+        "settings-write-failed",
     ]
     .into_iter()
     .filter(|id| ui.has(id))
@@ -229,6 +230,35 @@ fn a_refused_folder_is_an_alert_and_focus_returns_to_what_asked(cx: &mut TestApp
         assert_eq!(ui.node(SWITCH).toggled, Some(false));
         focus_is(&mut ui, control);
     }
+}
+
+#[gpui::test]
+fn no_write_alert_shows_while_writes_succeed(cx: &mut TestAppContext) {
+    let mut ui = signed_in(cx);
+    open(&mut ui);
+    ui.click(SWITCH);
+    answer(&mut ui, Some(NOTES));
+
+    assert_eq!(ui.node(SWITCH).toggled, Some(true));
+    assert!(!ui.has("settings-write-failed"));
+}
+
+#[gpui::test]
+fn a_refused_write_is_an_alert_under_the_switch(cx: &mut TestAppContext) {
+    let mut ui = signed_in(cx);
+    ui.rig.folder.refuse_writes("epics/index.md");
+    open(&mut ui);
+    ui.click(SWITCH);
+    answer(&mut ui, Some(NOTES));
+
+    assert_eq!(ui.node(SWITCH).toggled, Some(true));
+    assert_eq!(ui.node("settings-write-failed").role, Role::Alert);
+    assert_eq!(ui.node("settings-write-failed").live, Some(Live::Assertive));
+    assert_eq!(
+        ui.label("settings-write-failed"),
+        "The copy can't be written to ~/notes/jira."
+    );
+    assert!(!ui.has("settings-refused"));
 }
 
 #[gpui::test]

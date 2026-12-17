@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use jira_api::JiraError;
@@ -6,8 +7,7 @@ use super::{AppModel, Cmd, Msg, Place};
 use crate::copy;
 use crate::copy_folder::Verdict;
 use crate::snapshot::{CoreEvent, MessageKind, SettingsTarget};
-use crate::state::copy_file::{epic_file, index_file};
-use crate::state::kept_copy::{KeptCopy, OwedIndex, Picked, shown_path};
+use crate::state::kept_copy::{Keeping, KeptCopy, Picked, Step, shown_path};
 
 impl AppModel {
     fn live_epoch(&self) -> Option<u64> {
@@ -52,23 +52,95 @@ impl AppModel {
                 folder,
                 verdict,
             } => self.folder_judged(epoch, folder, verdict),
-            Msg::CopyWritten { serial } => {
-                if let Some(owed) = self
-                    .owed_index
-                    .as_mut()
-                    .filter(|owed| owed.serial == serial)
-                {
-                    owed.files_written();
-                }
-                self.write_owed_index()
+            Msg::CopyWritten { serial, outcomes } => {
+                let Some(keeping) = self.kept_serial(serial) else {
+                    return Vec::new();
+                };
+                let steps = keeping.written(&outcomes);
+                self.copy_steps(steps)
             }
             Msg::EpicsRanked {
                 epoch: _,
                 serial,
                 result,
             } => self.epics_ranked(serial, result),
+            Msg::StoriesRead {
+                epoch: _,
+                serial,
+                answer,
+                result,
+            } => self.stories_read(serial, answer, result),
             _ => Vec::new(),
         }
+    }
+
+    fn kept_serial(&mut self, serial: u64) -> Option<&mut Keeping> {
+        self.kept_copy
+            .keeping_mut()
+            .filter(|keeping| keeping.serial() == serial)
+    }
+
+    pub(super) fn epics_ranked(
+        &mut self,
+        serial: u64,
+        result: Result<Vec<String>, JiraError>,
+    ) -> Vec<Cmd> {
+        let Some(keeping) = self.kept_serial(serial) else {
+            return Vec::new();
+        };
+        let steps = keeping.ranked(result.ok());
+        self.copy_steps(steps)
+    }
+
+    pub(super) fn stories_read(
+        &mut self,
+        serial: u64,
+        answer: u64,
+        result: Result<HashMap<String, Option<String>>, JiraError>,
+    ) -> Vec<Cmd> {
+        let Some(keeping) = self.kept_serial(serial) else {
+            return Vec::new();
+        };
+        let steps = keeping.stories_read(answer, result.ok());
+        self.copy_steps(steps)
+    }
+
+    pub(super) fn copy_steps(&mut self, steps: Vec<Step>) -> Vec<Cmd> {
+        let Some(keeping) = self.kept_copy.keeping() else {
+            return Vec::new();
+        };
+        let (serial, folder, site) = (
+            keeping.serial(),
+            keeping.folder().to_path_buf(),
+            keeping.site().to_owned(),
+        );
+        let epoch = self.epoch;
+        let mut cmds = Vec::new();
+        for step in steps {
+            match step {
+                Step::Write { files } => cmds.push(Cmd::WriteCopy {
+                    serial,
+                    folder: folder.clone(),
+                    site: site.clone(),
+                    files,
+                }),
+                Step::Rank { lists } => cmds.push(Cmd::RankEpics {
+                    epoch,
+                    serial,
+                    lists,
+                }),
+                Step::ReadStories { answer, keys } => cmds.push(Cmd::ReadStories {
+                    epoch,
+                    serial,
+                    answer,
+                    keys,
+                }),
+                Step::IndexNotRanked => {
+                    cmds.extend(self.toast(copy::INDEX_NOT_RANKED, MessageKind::Failure));
+                }
+            }
+        }
+        cmds
     }
 
     fn folder_judged(&mut self, epoch: u64, folder: PathBuf, verdict: Verdict) -> Vec<Cmd> {
@@ -106,10 +178,8 @@ impl AppModel {
             return Vec::new();
         };
         let site = session.site.as_str().to_owned();
-        self.kept_copy = KeptCopy::On {
-            folder: folder.clone(),
-            site: site.clone(),
-        };
+        self.copy_serial += 1;
+        self.kept_copy = KeptCopy::On(Box::new(Keeping::new(self.copy_serial, folder, site, true)));
         self.answer_focus(SettingsTarget::Keep);
         let project = self
             .current
@@ -120,79 +190,11 @@ impl AppModel {
             .map(Cmd::SaveConfig)
             .into_iter()
             .collect();
-        let (rows, type_ids) = self.listed_epics();
-        let files: Vec<_> = rows
-            .iter()
-            .filter_map(|row| epic_file(row, &site))
-            .collect();
-        self.copy_serial += 1;
-        let serial = self.copy_serial;
-        if files.is_empty() {
-            cmds.push(Cmd::WriteCopy {
-                serial,
-                folder,
-                files: vec![index_file(&rows, &site)],
-                site,
-            });
-            return cmds;
-        }
-        let keys = rows.iter().map(|row| row.key.clone()).collect();
-        let owed = OwedIndex::new(serial, folder.clone(), site.clone(), rows);
-        let needs_ranks = owed.needs_ranks();
-        self.owed_index = Some(owed);
-        cmds.push(Cmd::WriteCopy {
-            serial,
-            folder,
-            site,
-            files,
-        });
-        if let Some(project) = self.current.clone().filter(|_| needs_ranks) {
-            cmds.push(Cmd::RankEpics {
-                epoch: self.epoch,
-                serial,
-                project,
-                type_ids,
-                keys,
-            });
+        let answer = self.view_answer();
+        if let Some(keeping) = self.kept_copy.keeping_mut() {
+            let steps = keeping.shown(answer);
+            cmds.extend(self.copy_steps(steps));
         }
         cmds
-    }
-
-    pub(super) fn epics_ranked(
-        &mut self,
-        serial: u64,
-        result: Result<Vec<String>, JiraError>,
-    ) -> Vec<Cmd> {
-        let Some(owed) = self
-            .owed_index
-            .as_mut()
-            .filter(|owed| owed.serial == serial)
-        else {
-            return Vec::new();
-        };
-        let mut cmds = Vec::new();
-        match result {
-            Ok(ranks) => owed.ranked(ranks),
-            Err(error) => {
-                tracing::warn!(%error, "the rank order of the epics was not read");
-                owed.ranked(Vec::new());
-                cmds = self.toast(copy::INDEX_NOT_RANKED, MessageKind::Failure);
-            }
-        }
-        cmds.extend(self.write_owed_index());
-        cmds
-    }
-
-    fn write_owed_index(&mut self) -> Vec<Cmd> {
-        let Some(owed) = self.owed_index.take_if(|owed| owed.ready()) else {
-            return Vec::new();
-        };
-        let (serial, folder, site, index) = owed.into_write();
-        vec![Cmd::WriteCopy {
-            serial,
-            folder,
-            site,
-            files: vec![index],
-        }]
     }
 }

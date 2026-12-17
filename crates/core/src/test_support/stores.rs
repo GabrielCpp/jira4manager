@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use jira_api::Token;
 
 use crate::config_store::{Config, ConfigError, ConfigStore};
-use crate::copy_folder::{CopyError, CopyFile, CopyFolder, Verdict};
+use crate::copy_folder::{CopyError, CopyFile, CopyFolder, Verdict, Wrote};
 use crate::credential_store::{CredentialStore, KeychainError};
 
 #[must_use]
@@ -326,6 +326,7 @@ pub const TEST_HOME: &str = "/home/ana";
 struct Folders {
     refused: Vec<PathBuf>,
     unwritable: Vec<String>,
+    kept: Vec<String>,
     judged: Vec<(PathBuf, String)>,
     written: Vec<(PathBuf, CopyFile)>,
     judge_holds: Vec<Gate>,
@@ -356,6 +357,14 @@ impl MemoryCopyFolder {
         self.lock().unwritable.push(path.to_owned());
     }
 
+    pub fn allow_writes(&self, path: &str) {
+        self.lock().unwritable.retain(|held| held != path);
+    }
+
+    pub fn keep_own(&self, path: &str) {
+        self.lock().kept.push(path.to_owned());
+    }
+
     #[must_use]
     pub fn judged(&self) -> Vec<(PathBuf, String)> {
         self.lock().judged.clone()
@@ -364,6 +373,10 @@ impl MemoryCopyFolder {
     #[must_use]
     pub fn written(&self) -> Vec<(PathBuf, CopyFile)> {
         self.lock().written.clone()
+    }
+
+    pub fn clear_written(&self) {
+        self.lock().written.clear();
     }
 
     #[must_use]
@@ -424,7 +437,12 @@ impl CopyFolder for MemoryCopyFolder {
         }
     }
 
-    fn write(&self, folder: &Path, _site: &str, files: &[CopyFile]) -> Result<(), CopyError> {
+    fn write(
+        &self,
+        folder: &Path,
+        _site: &str,
+        files: &[CopyFile],
+    ) -> Vec<Result<Wrote, CopyError>> {
         let held = {
             let mut inner = self.lock();
             let held = inner.write_holds.pop();
@@ -432,18 +450,22 @@ impl CopyFolder for MemoryCopyFolder {
         };
         wait_on(held);
         let mut inner = self.lock();
-        let mut outcome = Ok(());
-        for file in files {
-            if inner.unwritable.contains(&file.path) {
-                outcome = Err(CopyError::Unwritable {
-                    path: file.path.clone(),
-                    reason: "the folder is read-only".to_owned(),
-                });
-            } else {
-                inner.written.push((folder.to_path_buf(), file.clone()));
-            }
-        }
-        outcome
+        files
+            .iter()
+            .map(|file| {
+                if inner.unwritable.contains(&file.path) {
+                    Err(CopyError::Unwritable {
+                        path: file.path.clone(),
+                        reason: "the folder is read-only".to_owned(),
+                    })
+                } else if inner.kept.contains(&file.path) {
+                    Ok(Wrote::Skipped)
+                } else {
+                    inner.written.push((folder.to_path_buf(), file.clone()));
+                    Ok(Wrote::Written)
+                }
+            })
+            .collect()
     }
 
     fn home(&self) -> Option<PathBuf> {

@@ -1670,6 +1670,11 @@ pub fn pick_an_empty_folder(shown: &str) -> String {
     format!("Pick an empty folder. {shown} holds files the app did not write.")
 }
 
+#[must_use]
+pub fn copy_not_written(shown: &str) -> String {
+    format!("The copy can't be written to {shown}.")
+}
+
 #[cfg(test)]
 mod tests {
     use crate::state::kept_list::Extent;
