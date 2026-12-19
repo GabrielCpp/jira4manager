@@ -23,6 +23,7 @@ impl AppModel {
         if self.changes.contains(key) || !self.card_moves.begin(key, moving) {
             return Vec::new();
         }
+        self.restart_card_save(key);
         vec![Cmd::ReadMoveOffer {
             epoch: self.epoch,
             key: key.to_owned(),

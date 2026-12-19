@@ -664,8 +664,9 @@ impl JiraApi for HttpJira {
         self.read_fields(key, "summary,updated".to_owned()).await
     }
 
-    async fn read_content(&self, key: &str, field_id: &str) -> Result<IssueContent, JiraError> {
-        self.read_fields(key, format!("{field_id},updated")).await
+    async fn read_content(&self, key: &str, fields: &[&str]) -> Result<IssueContent, JiraError> {
+        self.read_fields(key, format!("{},updated", fields.join(",")))
+            .await
     }
 }
 

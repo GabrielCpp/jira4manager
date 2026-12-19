@@ -435,3 +435,42 @@ fn an_issue_read_older_than_a_confirmed_write_keeps_the_updated_time() {
     let updated = pane(&model).epic_parts.unwrap().updated;
     assert_eq!(updated.as_deref(), Some(copy::UPDATED_JUST_NOW));
 }
+
+#[test]
+fn a_duplicate_status_pick_keeps_the_running_save_start() {
+    let mut model = read();
+    pick_done(&mut model);
+    for intent in [
+        Intent::StartTitleEdit {
+            key: OPENED.to_owned(),
+        },
+        Intent::SubmitTitle {
+            key: OPENED.to_owned(),
+            text: "Refused".to_owned(),
+        },
+    ] {
+        send(&mut model, intent);
+    }
+    model.update(Msg::TitleSent {
+        epoch: model.epoch,
+        key: OPENED.to_owned(),
+        result: Err(JiraError::status(500, Vec::new())),
+    });
+    let failure_toast = model.snapshot().message.map(|message| message.text);
+    assert!(failure_toast.is_some());
+
+    send(
+        &mut model,
+        Intent::PickStatus {
+            key: OPENED.to_owned(),
+            status_id: "Done".to_owned(),
+        },
+    );
+    transition_ran(&mut model);
+    answer_status(&mut model);
+
+    assert_eq!(
+        model.snapshot().message.map(|message| message.text),
+        failure_toast
+    );
+}

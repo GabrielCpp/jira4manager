@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 pub struct CopyFile {
     pub path: String,
     pub text: String,
+    pub issue: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

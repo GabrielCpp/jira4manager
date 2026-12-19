@@ -336,7 +336,7 @@ impl JiraApi for ExtendedJira {
         self.inner.read_summary(key).await
     }
 
-    async fn read_content(&self, key: &str, field_id: &str) -> Result<IssueContent, JiraError> {
-        self.inner.read_content(key, field_id).await
+    async fn read_content(&self, key: &str, fields: &[&str]) -> Result<IssueContent, JiraError> {
+        self.inner.read_content(key, fields).await
     }
 }
