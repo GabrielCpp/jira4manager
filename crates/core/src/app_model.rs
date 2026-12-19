@@ -14,7 +14,7 @@ use crate::check::CheckFailure;
 use crate::config::DebugSession;
 use crate::config_store::{Config, ConfigError, SaveFailure, View};
 use crate::copy::{self, Messages};
-use crate::copy_folder::{CopyError, CopyFile, Verdict, Wrote};
+use crate::copy_folder::{CopyError, CopyFile, Wrote};
 use crate::credential_store::KeychainError;
 use crate::jql::{ListQuery, PaletteQuery};
 use crate::snapshot::{
@@ -43,7 +43,7 @@ use crate::state::issue_list::{
     ASSIGNEE_ID, IssueList, IssuesLoad, PRIORITY_ID, ProjectMemory, RowPatch, RowValue,
 };
 use crate::state::issue_values::{IssueValues, OfferedValue};
-use crate::state::kept_copy::{Keeping, KeptCopy, Story};
+use crate::state::kept_copy::{FolderJudge, Keeping, KeptCopy, Story};
 use crate::state::left_saves::LeftSaves;
 use crate::state::membership::ParentMove;
 use crate::state::message::{Messages as Toasts, Timer, Toast};
@@ -128,11 +128,16 @@ pub enum Msg {
     FolderJudged {
         epoch: u64,
         folder: PathBuf,
-        verdict: Verdict,
+        outcome: FolderJudge,
     },
     CopyWritten {
         serial: u64,
         outcomes: Vec<Result<Wrote, CopyError>>,
+    },
+    CopyDeleted {
+        serial: u64,
+        folder: PathBuf,
+        failed: usize,
     },
     EpicsRanked {
         epoch: u64,
@@ -703,6 +708,7 @@ impl Msg {
             | Self::SignInSaved(_)
             | Self::FolderJudged { .. }
             | Self::CopyWritten { .. }
+            | Self::CopyDeleted { .. }
             | Self::TokenDeleted { .. }
             | Self::EpicTypesRead { .. }
             | Self::BoardListed { .. }
@@ -824,12 +830,19 @@ pub enum Cmd {
         epoch: u64,
         folder: PathBuf,
         site: String,
+        current: Option<PathBuf>,
     },
     WriteCopy {
         serial: u64,
         folder: PathBuf,
         site: String,
         files: Vec<CopyFile>,
+    },
+    DeleteCopy {
+        serial: u64,
+        folder: PathBuf,
+        site: String,
+        keep: Option<PathBuf>,
     },
     RankEpics {
         epoch: u64,
@@ -1031,6 +1044,7 @@ impl Cmd {
             | Self::ReadRemoval { .. } => true,
             Self::JudgeFolder { .. }
             | Self::WriteCopy { .. }
+            | Self::DeleteCopy { .. }
             | Self::RankEpics { .. }
             | Self::ReadStories { .. }
             | Self::LoadConfig
@@ -1144,6 +1158,10 @@ pub struct AppModel {
     settings_return: u64,
     kept_copy: KeptCopy,
     copy_serial: u64,
+    pick_serial: u64,
+    delete_serial: u64,
+    active_delete: Option<u64>,
+    copy_delete_banner: Option<String>,
     home: Option<PathBuf>,
 }
 
@@ -1228,6 +1246,10 @@ impl AppModel {
             settings_return: 0,
             kept_copy: KeptCopy::default(),
             copy_serial: 0,
+            pick_serial: 0,
+            delete_serial: 0,
+            active_delete: None,
+            copy_delete_banner: None,
             home: None,
         }
     }
@@ -1324,6 +1346,7 @@ impl AppModel {
             Msg::Timer { generation } => self.timer_fired(generation),
             answer @ (Msg::FolderJudged { .. }
             | Msg::CopyWritten { .. }
+            | Msg::CopyDeleted { .. }
             | Msg::EpicsRanked { .. }
             | Msg::StoriesRead { .. }) => self.copy_answered(answer),
             Msg::ProjectsLoaded { epoch, result } => self.projects_loaded(epoch, result),
@@ -1586,6 +1609,9 @@ impl AppModel {
         self.restore_project = None;
         self.forget_saves();
         self.messages.clear();
+        self.kept_copy.signed_out();
+        self.active_delete = None;
+        self.copy_delete_banner = None;
         self.form.error = error;
         self.form.mark = mark;
         self.form.checking = false;
@@ -2704,6 +2730,7 @@ impl AppModel {
             create_return: self.create_return.clone(),
             settings: self.settings_view(),
             settings_return: self.settings_return,
+            copy_delete_banner: self.copy_delete_banner.clone(),
             signing_out: self.signing_out,
             nav,
             palette: None,

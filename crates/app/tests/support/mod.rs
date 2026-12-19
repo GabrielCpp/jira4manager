@@ -15,7 +15,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use async_channel::Sender;
@@ -34,7 +33,7 @@ use j4m_app::views::shell::Shell;
 use j4m_core::test_support::{
     FakeConnector, FakeCredentialStore, KeychainMode, MachineTime, ManualClock, MemoryConfig,
     MemoryCopyFolder, StoreHold, StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, arranged_stores,
-    jira_with_open_issues, requests_of, start_core,
+    jira_with_open_issues, requests_of, settle_core, start_core,
 };
 use j4m_core::{Config, CoreHandle, Intent, Snapshot, View};
 use jira_api::JiraError;
@@ -292,21 +291,9 @@ impl Setup {
 
 impl Rig {
     pub fn quiet(&self) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut seen = self.handle.revision();
-        let mut still = 0;
-        while still < 20 && Instant::now() < deadline {
-            sleep(Duration::from_millis(3));
-            let now = self.handle.revision();
-            let held =
-                self.keychain.held_calls() + self.config.held_calls() + self.folder.held_calls();
-            still = if now == seen && self.handle.waits_only_on(held) {
-                still + 1
-            } else {
-                0
-            };
-            seen = now;
-        }
+        settle_core(&self.handle, || {
+            self.keychain.held_calls() + self.config.held_calls() + self.folder.held_calls()
+        });
     }
 
     pub fn quiet_until(&self, reached: impl Fn(&Snapshot) -> bool) {

@@ -88,20 +88,28 @@ impl Wake for Flag {
     }
 }
 
+struct FinishOnDrop(Arc<Flag>);
+
+impl Drop for FinishOnDrop {
+    fn drop(&mut self) {
+        self.0.finish();
+    }
+}
+
 pub(crate) struct Counted<F> {
     future: Pin<Box<F>>,
-    flag: Arc<Flag>,
+    flag: FinishOnDrop,
 }
 
 pub(crate) fn counted<F: Future>(outstanding: &Arc<AtomicU64>, future: F) -> Counted<F> {
     outstanding.fetch_add(1, Ordering::SeqCst);
     Counted {
         future: Box::pin(future),
-        flag: Arc::new(Flag {
+        flag: FinishOnDrop(Arc::new(Flag {
             state: AtomicU8::new(SCHEDULED),
             outstanding: Arc::clone(outstanding),
             task: Mutex::new(None),
-        }),
+        })),
     }
 }
 
@@ -109,19 +117,13 @@ impl<F: Future> Future for Counted<F> {
     type Output = F::Output;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        self.flag.start_poll(cx.waker());
-        let waker = Waker::from(Arc::clone(&self.flag));
+        self.flag.0.start_poll(cx.waker());
+        let waker = Waker::from(Arc::clone(&self.flag.0));
         let polled = self.future.as_mut().poll(&mut Context::from_waker(&waker));
         if polled.is_pending() {
-            self.flag.park();
+            self.flag.0.park();
         }
         polled
-    }
-}
-
-impl<F> Drop for Counted<F> {
-    fn drop(&mut self) {
-        self.flag.finish();
     }
 }
 
@@ -189,6 +191,35 @@ mod tests {
         drop(unpolled);
         assert_eq!(outstanding.load(Ordering::SeqCst), 0);
         drop(parked);
+        assert_eq!(outstanding.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_counted_future_drops_before_outstanding_decrements() {
+        struct DropProbe {
+            outstanding: Arc<AtomicU64>,
+            seen: Arc<AtomicU64>,
+        }
+
+        impl Drop for DropProbe {
+            fn drop(&mut self) {
+                self.seen
+                    .store(self.outstanding.load(Ordering::SeqCst), Ordering::SeqCst);
+            }
+        }
+
+        let outstanding = Arc::new(AtomicU64::new(0));
+        let seen = Arc::new(AtomicU64::new(0));
+        let probe = DropProbe {
+            outstanding: Arc::clone(&outstanding),
+            seen: Arc::clone(&seen),
+        };
+        let task = counted(&outstanding, async move {
+            let _probe = probe;
+        });
+
+        drop(task);
+        assert_eq!(seen.load(Ordering::SeqCst), 1);
         assert_eq!(outstanding.load(Ordering::SeqCst), 0);
     }
 }

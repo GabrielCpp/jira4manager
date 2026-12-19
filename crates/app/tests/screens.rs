@@ -37,6 +37,7 @@ use j4m_core::snapshot::{
     IssuesState, Lead, ListView, MainView, PaletteContext, PaletteIntent, PaletteMode, PaneBody,
     PickerView, Pill, Screen, SectionKey, Tab, ViewKind,
 };
+use j4m_core::test_support::expect_pick_serial;
 use j4m_core::{CoreHandle, Intent, Snapshot, copy};
 use jira_api::JiraError;
 use jira_api::local_jira::{Call, FakeJira, Held, descriptions, status_400};
@@ -47,7 +48,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 245] = [
+const STATES: [&str; 249] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -293,6 +294,10 @@ const STATES: [&str; 245] = [
     "settings-write-failed",
     "settings-closed",
     "settings-on-720",
+    "settings-deleting",
+    "settings-delete-failed",
+    "settings-delete-failed-closed",
+    "settings-on-refused",
 ];
 const LONG_NAME_LENGTH: usize = 255;
 const COPY_FOLDER: &str = "/home/ana/notes/jira";
@@ -2172,7 +2177,13 @@ fn open_settings(rig: &support::Rig, state: &str) {
     rig.handle.send(Intent::OpenSettings);
     rig.quiet();
     let folder = match state {
-        "settings-on" | "settings-on-720" | "settings-write-failed" => Some(COPY_FOLDER),
+        "settings-on"
+        | "settings-on-720"
+        | "settings-write-failed"
+        | "settings-deleting"
+        | "settings-delete-failed"
+        | "settings-delete-failed-closed"
+        | "settings-on-refused" => Some(COPY_FOLDER),
         "settings-refused" => Some(LONG_COPY_FOLDER),
         _ => None,
     };
@@ -2189,9 +2200,28 @@ fn open_settings(rig: &support::Rig, state: &str) {
         rig.folder.refuse_writes("epics/index.md");
     }
     rig.handle.send(Intent::FolderPicked {
+        serial: expect_pick_serial(&rig.handle.events()),
         folder: Some(PathBuf::from(folder)),
     });
     rig.quiet();
+    if matches!(
+        state,
+        "settings-delete-failed" | "settings-delete-failed-closed"
+    ) {
+        rig.folder.fail_delete(COPY_FOLDER, 3);
+        rig.handle.send(Intent::PressKeepCopy);
+        rig.quiet();
+    }
+    if state == "settings-on-refused" {
+        rig.folder.refuse(LONG_COPY_FOLDER);
+        rig.handle.send(Intent::ChooseFolder);
+        rig.quiet();
+        rig.handle.send(Intent::FolderPicked {
+            serial: expect_pick_serial(&rig.handle.events()),
+            folder: Some(PathBuf::from(LONG_COPY_FOLDER)),
+        });
+        rig.quiet();
+    }
 }
 
 fn opens_a_panel(rig: &support::Rig, state: &str) -> bool {
@@ -2578,7 +2608,19 @@ fn capture_then<T>(
         draw(&mut cx, window.into());
         move_pointer(&mut cx, window.into(), hovered_line_centre());
     }
-    if state == "settings-closed" {
+    let delete_hold = (state == "settings-deleting").then(|| {
+        draw(&mut cx, window.into());
+        let hold = rig.folder.hold_delete();
+        rig.handle.send(Intent::PressKeepCopy);
+        rig.quiet_until(|snapshot| {
+            matches!(
+                snapshot.screen,
+                Screen::Main(ref main) if main.settings.as_ref().is_some_and(|pane| pane.deleting)
+            )
+        });
+        hold
+    });
+    if matches!(state, "settings-closed" | "settings-delete-failed-closed") {
         draw(&mut cx, window.into());
         rig.handle.send(Intent::CloseSettings);
         rig.quiet();
@@ -2591,6 +2633,7 @@ fn capture_then<T>(
         );
     }
     let after = then(&mut cx, window.into());
+    drop(delete_hold);
     drop(held);
     (image, after)
 }
@@ -3970,4 +4013,25 @@ fn description_colours_meet_wcag_aa_in_both_themes() {
             );
         }
     }
+}
+
+#[test]
+fn settings_deletion_screens_and_banner_contrast_pass_in_both_themes() {
+    assert_contrast_floors(|app| {
+        let theme = app.theme();
+        vec![
+            (
+                "copy delete banner text",
+                theme.foreground,
+                theme.secondary,
+                4.5,
+            ),
+            (
+                "copy delete banner accent",
+                danger_text(app),
+                theme.secondary,
+                3.0,
+            ),
+        ]
+    });
 }

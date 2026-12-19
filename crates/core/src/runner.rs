@@ -1,9 +1,10 @@
+use std::cell::Cell;
 use std::collections::hash_map::RandomState;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::hash::BuildHasher;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -27,7 +28,7 @@ use crate::clock::Clock;
 use crate::config::DebugOverrides;
 use crate::config_store::{Config, ConfigError, ConfigStore, SaveFailure};
 use crate::copy::NO_ANSWER_TIME;
-use crate::copy_folder::{CopyFolder, Verdict};
+use crate::copy_folder::{CopyFile, CopyFolder, Verdict};
 use crate::credential_store::{CredentialStore, KeychainError};
 use crate::jql::{ListQuery, PaletteQuery, by_keys, ranked_epics};
 use crate::ports::JiraConnector;
@@ -49,7 +50,7 @@ use crate::state::groups::StatusBook;
 use crate::state::issue_filter::IssueFilter;
 use crate::state::issue_list::{Appended, IssueList};
 use crate::state::issue_values::{self, OfferedValue};
-use crate::state::kept_copy::Story;
+use crate::state::kept_copy::{FolderJudge, Story};
 use crate::state::paged_list::PageAnswer;
 use crate::state::pick_list::{PickAnswer, PickWhat, epic_picks, label_picks, people_picks};
 use crate::state::read_list::ReadAnswer;
@@ -73,6 +74,7 @@ pub struct CoreHandle {
     latest: Arc<Mutex<Snapshot>>,
     revision: Arc<AtomicU64>,
     outstanding: Arc<AtomicU64>,
+    shutting_down: Arc<AtomicBool>,
     runtime: Option<Runtime>,
 }
 
@@ -134,6 +136,7 @@ impl CoreHandle {
 
 impl Drop for CoreHandle {
     fn drop(&mut self) {
+        self.shutting_down.store(true, Ordering::Release);
         self.messages.close();
         if let Some(runtime) = self.runtime.take() {
             runtime.shutdown_background();
@@ -199,38 +202,56 @@ struct Executor {
     labels: Mutex<Arc<OnceCell<Vec<String>>>>,
     messages: Sender<Posted>,
     outstanding: Arc<AtomicU64>,
+    shutting_down: Arc<AtomicBool>,
     events: Sender<CoreEvent>,
-    config_serial: AtomicU64,
-    config_writes: Arc<Mutex<ConfigWrites>>,
+    config_queue: Mutex<ConfigQueue>,
+    folder_ops: Sender<(FolderCmd, u64, Busy)>,
+    folder_scheduler: Mutex<FolderScheduler>,
 }
 
-#[derive(Debug, Default)]
-struct ConfigWrites {
-    written: u64,
+enum FolderCmd {
+    Judge {
+        epoch: u64,
+        folder: PathBuf,
+        site: String,
+        current: Option<PathBuf>,
+    },
+    Write {
+        serial: u64,
+        folder: PathBuf,
+        site: String,
+        files: Vec<CopyFile>,
+    },
+    Delete {
+        serial: u64,
+        folder: PathBuf,
+        site: String,
+        keep: Option<PathBuf>,
+    },
 }
 
-impl ConfigWrites {
-    fn admit(&mut self, serial: u64) -> bool {
-        if serial <= self.written {
-            return false;
+impl FolderCmd {
+    fn folder(&self) -> &Path {
+        match self {
+            Self::Judge { folder, .. }
+            | Self::Write { folder, .. }
+            | Self::Delete { folder, .. } => folder,
         }
-        self.written = serial;
-        true
     }
 }
 
-fn write_in_order(
-    writes: &Mutex<ConfigWrites>,
-    store: &dyn ConfigStore,
-    serial: u64,
-    config: &Config,
-) -> Result<(), ConfigError> {
-    let mut writes = writes.lock().unwrap_or_else(PoisonError::into_inner);
-    if writes.admit(serial) {
-        store.save(config)
-    } else {
-        Ok(())
-    }
+struct QueuedFolderCmd {
+    canonical: PathBuf,
+    cmd: FolderCmd,
+    asked: u64,
+}
+
+enum ConfigOp {
+    SaveConfig(Config),
+    SaveSignIn {
+        credentials: jira_api::Credentials,
+        copy_folder: Option<PathBuf>,
+    },
 }
 
 pub struct Core;
@@ -241,35 +262,28 @@ impl Core {
         let (messages, inbox) = async_channel::unbounded::<Posted>();
         let (snapshot_tx, snapshots) = async_channel::unbounded();
         let (event_tx, events) = async_channel::unbounded();
+        let (folder_tx, folder_rx) = async_channel::unbounded::<(FolderCmd, u64, Busy)>();
         let mut model = AppModel::new(ports.overrides.session.clone());
         model.set_zone(Zone::of(Arc::clone(&ports.clock)));
         model.set_home(ports.copy_folder.home());
         let latest = Arc::new(Mutex::new(model.snapshot()));
         let revision = Arc::new(AtomicU64::new(0));
         let outstanding = Arc::new(AtomicU64::new(0));
+        let shutting_down = Arc::new(AtomicBool::new(false));
         let runtime = Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .ok();
-        let executor = Arc::new(Executor {
+        let executor = Executor::new(
             ports,
-            api: Mutex::new(None),
-            paging: Mutex::new(None),
-            lists: Mutex::new(HashMap::new()),
-            reading: Mutex::new(None),
-            commenting: Mutex::new(None),
-            people: Mutex::new(None),
-            searching: Mutex::new(None),
-            values: Mutex::new(HashMap::new()),
-            session: Mutex::new(Vec::new()),
-            labels: Mutex::new(Arc::new(OnceCell::new())),
-            messages: messages.clone(),
-            outstanding: Arc::clone(&outstanding),
-            events: event_tx,
-            config_serial: AtomicU64::new(0),
-            config_writes: Arc::new(Mutex::new(ConfigWrites::default())),
-        });
+            messages.clone(),
+            Arc::clone(&outstanding),
+            Arc::clone(&shutting_down),
+            event_tx,
+            folder_tx,
+        );
+        let router_executor = Arc::downgrade(&executor);
         let published = Arc::clone(&latest);
         let counter = Arc::clone(&revision);
         let unfinished = Arc::clone(&outstanding);
@@ -295,6 +309,14 @@ impl Core {
             }
         };
         if let Some(runtime) = runtime.as_ref() {
+            runtime.spawn(async move {
+                while let Ok((cmd, asked, busy)) = folder_rx.recv().await {
+                    let Some(executor) = router_executor.upgrade() else {
+                        break;
+                    };
+                    executor.route_folder_cmd(cmd, asked, busy).await;
+                }
+            });
             runtime.spawn(body);
         }
         post(&messages, &outstanding, Msg::Boot);
@@ -305,9 +327,120 @@ impl Core {
             latest,
             revision,
             outstanding,
+            shutting_down,
             runtime,
         }
     }
+}
+
+enum Route {
+    StopIssues(Vec<ListId>),
+    StopList(ListId),
+    StopRead,
+    EndSession,
+    Config(ConfigOp),
+    Folder(FolderCmd),
+    Spawn(Cmd),
+}
+
+fn route_cmd(cmd: Cmd) -> Route {
+    match cmd {
+        Cmd::StopIssues { keep } => Route::StopIssues(keep),
+        Cmd::StopList { list } => Route::StopList(list),
+        Cmd::StopRead => Route::StopRead,
+        Cmd::EndSession => Route::EndSession,
+        Cmd::SaveConfig(config) => Route::Config(ConfigOp::SaveConfig(config)),
+        Cmd::SaveSignIn {
+            credentials,
+            copy_folder,
+        } => Route::Config(ConfigOp::SaveSignIn {
+            credentials,
+            copy_folder,
+        }),
+        Cmd::JudgeFolder {
+            epoch,
+            folder,
+            site,
+            current,
+        } => Route::Folder(FolderCmd::Judge {
+            epoch,
+            folder,
+            site,
+            current,
+        }),
+        Cmd::WriteCopy {
+            serial,
+            folder,
+            site,
+            files,
+        } => Route::Folder(FolderCmd::Write {
+            serial,
+            folder,
+            site,
+            files,
+        }),
+        Cmd::DeleteCopy {
+            serial,
+            folder,
+            site,
+            keep,
+        } => Route::Folder(FolderCmd::Delete {
+            serial,
+            folder,
+            site,
+            keep,
+        }),
+        cmd @ (Cmd::LoadConfig
+        | Cmd::ReadToken
+        | Cmd::CheckAccount { .. }
+        | Cmd::DeleteToken { .. }
+        | Cmd::LoadProjects { .. }
+        | Cmd::LoadIssues { .. }
+        | Cmd::ListPage { .. }
+        | Cmd::ReadIssue { .. }
+        | Cmd::ReadComments { .. }
+        | Cmd::LoadTransitions { .. }
+        | Cmd::RunTransition { .. }
+        | Cmd::ReadMoveOffer { .. }
+        | Cmd::ReadStatus { .. }
+        | Cmd::SaveTitle { .. }
+        | Cmd::ReadTitle { .. }
+        | Cmd::SaveContent { .. }
+        | Cmd::ReadContent { .. }
+        | Cmd::StartTimer { .. }
+        | Cmd::OpenUrl(_)
+        | Cmd::Notify(_)
+        | Cmd::RankEpics { .. }
+        | Cmd::ReadStories { .. }
+        | Cmd::LoadCreateTypes { .. }
+        | Cmd::LoadCreateFields { .. }
+        | Cmd::LoadLanding { .. }
+        | Cmd::SaveProperty { .. }
+        | Cmd::MoveIssues { .. }
+        | Cmd::ReadBoardFilter { .. }
+        | Cmd::ReadProperty { .. }
+        | Cmd::LoadPicks { .. }
+        | Cmd::ReadPeople { .. }
+        | Cmd::ReadValues { .. }
+        | Cmd::CreateIssue { .. }
+        | Cmd::ReadNewRow { .. }
+        | Cmd::LoadChildScreens { .. }
+        | Cmd::LoadEpics { .. }
+        | Cmd::LoadBoard { .. }
+        | Cmd::LoadBacklog { .. }
+        | Cmd::CountProgress { .. }
+        | Cmd::ReadCandidateTypes { .. }
+        | Cmd::AttachChild { .. }
+        | Cmd::ReadMembership { .. }
+        | Cmd::ClearParent { .. }
+        | Cmd::ReadRemoval { .. }
+        | Cmd::LookUpIssue { .. }
+        | Cmd::SearchPalette { .. }) => Route::Spawn(cmd),
+    }
+}
+
+fn paths_overlap(a: &Path, b: &Path) -> bool {
+    a == b || a.starts_with(b) || b.starts_with(a)
 }
 
 fn keychain_task(
@@ -317,6 +450,36 @@ fn keychain_task(
 }
 
 impl Executor {
+    fn new(
+        ports: Ports,
+        messages: Sender<Posted>,
+        outstanding: Arc<AtomicU64>,
+        shutting_down: Arc<AtomicBool>,
+        events: Sender<CoreEvent>,
+        folder_ops: Sender<(FolderCmd, u64, Busy)>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            ports,
+            api: Mutex::new(None),
+            paging: Mutex::new(None),
+            lists: Mutex::new(HashMap::new()),
+            reading: Mutex::new(None),
+            commenting: Mutex::new(None),
+            people: Mutex::new(None),
+            searching: Mutex::new(None),
+            values: Mutex::new(HashMap::new()),
+            session: Mutex::new(Vec::new()),
+            labels: Mutex::new(Arc::new(OnceCell::new())),
+            messages,
+            outstanding,
+            shutting_down,
+            events,
+            config_queue: Mutex::new(ConfigQueue::default()),
+            folder_ops,
+            folder_scheduler: Mutex::new(FolderScheduler::default()),
+        })
+    }
+
     fn dispatch(self: &Arc<Self>, cmd: Cmd, asked: u64) {
         let pages = matches!(cmd, Cmd::LoadIssues { .. });
         let list = match &cmd {
@@ -331,36 +494,8 @@ impl Executor {
             Cmd::ReadValues { pill, .. } => Some(*pill),
             _ => None,
         };
-        match cmd {
-            Cmd::StopIssues { keep } => {
-                self.stop_paging();
-                self.stop_lists_except(&keep);
-                return;
-            }
-            Cmd::StopList { list } => {
-                self.stop_list(list);
-                return;
-            }
-            Cmd::StopRead => {
-                self.stop_reading();
-                return;
-            }
-            Cmd::EndSession => {
-                self.end_session();
-                return;
-            }
-            _ => {}
-        }
-        let cmd = match cmd {
-            Cmd::SaveConfig(config) => {
-                let serial = self.config_serial.fetch_add(1, Ordering::SeqCst) + 1;
-                let executor = Arc::clone(self);
-                tokio::spawn(counted(&self.outstanding, async move {
-                    executor.save_config(serial, config).await;
-                }));
-                return;
-            }
-            other => other,
+        let Some(cmd) = self.dispatch_immediate(cmd, asked) else {
+            return;
         };
         let tracked = cmd.uses_jira();
         let executor = Arc::clone(self);
@@ -414,6 +549,40 @@ impl Executor {
             if let Some(previous) = previous {
                 previous.abort();
             }
+        }
+    }
+
+    fn dispatch_immediate(self: &Arc<Self>, cmd: Cmd, asked: u64) -> Option<Cmd> {
+        match route_cmd(cmd) {
+            Route::StopIssues(keep) => {
+                self.stop_paging();
+                self.stop_lists_except(&keep);
+                None
+            }
+            Route::StopList(list) => {
+                self.stop_list(list);
+                None
+            }
+            Route::StopRead => {
+                self.stop_reading();
+                None
+            }
+            Route::EndSession => {
+                self.end_session();
+                None
+            }
+            Route::Config(op) => {
+                self.enqueue_config(op);
+                None
+            }
+            Route::Folder(folder_cmd) => {
+                if !self.shutting_down.load(Ordering::Acquire) {
+                    let busy = Busy::new(&self.outstanding);
+                    let _ = self.folder_ops.try_send((folder_cmd, asked, busy));
+                }
+                None
+            }
+            Route::Spawn(cmd) => Some(cmd),
         }
     }
 
@@ -536,10 +705,6 @@ impl Executor {
                 credentials,
                 origin,
             } => self.check_account(&credentials, origin).await,
-            Cmd::SaveSignIn {
-                credentials,
-                copy_folder,
-            } => self.save_sign_in(credentials, copy_folder).await,
             Cmd::DeleteToken {
                 epoch,
                 reason,
@@ -563,7 +728,6 @@ impl Executor {
                 });
             }
             cmd @ Cmd::ListPage { .. } => self.execute_list(cmd).await,
-            Cmd::StopList { .. } | Cmd::StopIssues { .. } | Cmd::StopRead | Cmd::EndSession => {}
             Cmd::StartTimer {
                 generation,
                 duration,
@@ -581,26 +745,50 @@ impl Executor {
         }
     }
 
-    async fn execute_copy(&self, cmd: Cmd) {
+    async fn judge_folder(
+        &self,
+        epoch: u64,
+        folder: PathBuf,
+        site: String,
+        current: Option<PathBuf>,
+    ) {
+        let port = Arc::clone(&self.ports.copy_folder);
+        let judged = folder.clone();
+        let outcome = match self
+            .blocking(move || {
+                if current
+                    .as_deref()
+                    .is_some_and(|old| port.same_folder(old, &judged))
+                {
+                    FolderJudge::SameFolder
+                } else {
+                    FolderJudge::Verdict(port.judge(&judged, &site))
+                }
+            })
+            .await
+        {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                tracing::warn!(%error, "the copy folder check did not finish");
+                FolderJudge::Verdict(Verdict::Refused)
+            }
+        };
+        self.send(Msg::FolderJudged {
+            epoch,
+            folder,
+            outcome,
+        });
+    }
+
+    async fn execute_folder(&self, cmd: FolderCmd) {
         match cmd {
-            Cmd::JudgeFolder {
+            FolderCmd::Judge {
                 epoch,
                 folder,
                 site,
-            } => {
-                let port = Arc::clone(&self.ports.copy_folder);
-                let judged = folder.clone();
-                let verdict = self
-                    .blocking(move || port.judge(&judged, &site))
-                    .await
-                    .unwrap_or(Verdict::Refused);
-                self.send(Msg::FolderJudged {
-                    epoch,
-                    folder,
-                    verdict,
-                });
-            }
-            Cmd::WriteCopy {
+                current,
+            } => self.judge_folder(epoch, folder, site, current).await,
+            FolderCmd::Write {
                 serial,
                 folder,
                 site,
@@ -623,6 +811,35 @@ impl Executor {
                 }
                 self.send(Msg::CopyWritten { serial, outcomes });
             }
+            FolderCmd::Delete {
+                serial,
+                folder,
+                site,
+                keep,
+            } => {
+                let port = Arc::clone(&self.ports.copy_folder);
+                let deleted = folder.clone();
+                let failed = match self
+                    .blocking(move || port.delete_copy(&deleted, &site, keep.as_deref()))
+                    .await
+                {
+                    Ok(failed) => failed,
+                    Err(error) => {
+                        tracing::warn!(%error, "the copy deletion did not finish");
+                        1
+                    }
+                };
+                self.send(Msg::CopyDeleted {
+                    serial,
+                    folder,
+                    failed,
+                });
+            }
+        }
+    }
+
+    async fn execute_copy(&self, cmd: Cmd) {
+        match cmd {
             Cmd::RankEpics {
                 epoch,
                 serial,
@@ -1573,7 +1790,13 @@ impl Executor {
                 let result = self.read_membership(&key).await;
                 self.send(Msg::MembershipRead { epoch, key, result });
             }
-            _ => {}
+            other => {
+                tracing::error!(
+                    cmd = ?std::mem::discriminant(&other),
+                    "unhandled command reached execute_attach"
+                );
+                debug_assert!(false, "unhandled command reached execute_attach");
+            }
         }
     }
 
@@ -1650,14 +1873,16 @@ impl Executor {
         self.send(Msg::SignInSaved(result));
     }
 
-    async fn save_config(&self, serial: u64, config: Config) {
+    async fn save_config(&self, config: Config) {
         let store = Arc::clone(&self.ports.config);
-        let writes = Arc::clone(&self.config_writes);
-        let saved = self
-            .blocking(move || write_in_order(&writes, store.as_ref(), serial, &config))
-            .await;
-        if let Ok(Err(error)) = saved {
-            tracing::warn!(%error, "the settings file was not written");
+        match self.blocking(move || store.save(&config)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "the settings file was not written");
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the settings save did not finish");
+            }
         }
     }
 
@@ -2418,25 +2643,441 @@ fn token_page(mut page: SearchPage) -> (Vec<IssueRow>, Option<String>) {
 }
 
 #[cfg(test)]
+struct TaskSlots<K> {
+    next_id: u64,
+    ids: HashMap<K, u64>,
+    tasks: HashMap<K, tokio::task::AbortHandle>,
+}
+
+#[cfg(test)]
+impl<K: Eq + std::hash::Hash> Default for TaskSlots<K> {
+    fn default() -> Self {
+        Self {
+            next_id: 0,
+            ids: HashMap::new(),
+            tasks: HashMap::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl<K: Eq + std::hash::Hash> TaskSlots<K> {
+    fn claim(&mut self, key: K) -> u64 {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.ids.insert(key, id);
+        id
+    }
+
+    fn record(&mut self, key: K, id: u64, abort: tokio::task::AbortHandle) {
+        if self.ids.get(&key) == Some(&id) && !abort.is_finished() {
+            self.tasks.insert(key, abort);
+        }
+    }
+
+    fn remove<Q: ?Sized + Eq + std::hash::Hash>(&mut self, key: &Q)
+    where
+        K: std::borrow::Borrow<Q>,
+    {
+        self.ids.remove(key);
+        self.tasks.remove(key);
+    }
+}
+
+#[derive(Default)]
+struct FolderScheduler {
+    active: Vec<PathBuf>,
+    #[cfg(test)]
+    tasks: TaskSlots<PathBuf>,
+    pending: VecDeque<QueuedFolderCmd>,
+}
+
+impl FolderScheduler {
+    fn enqueue(&mut self, item: QueuedFolderCmd) -> Vec<QueuedFolderCmd> {
+        self.pending.push_back(item);
+        self.take_ready()
+    }
+
+    fn release(&mut self, canonical: &Path) {
+        if let Some(index) = self.active.iter().position(|active| active == canonical) {
+            self.active.swap_remove(index);
+        }
+        #[cfg(test)]
+        self.tasks.remove(canonical);
+    }
+
+    fn finish(&mut self, canonical: &Path) -> Vec<QueuedFolderCmd> {
+        self.release(canonical);
+        self.take_ready()
+    }
+
+    fn take_ready(&mut self) -> Vec<QueuedFolderCmd> {
+        let mut ready = Vec::new();
+        let mut remaining = VecDeque::with_capacity(self.pending.len());
+        while let Some(item) = self.pending.pop_front() {
+            let blocked = self
+                .active
+                .iter()
+                .any(|active| paths_overlap(active, &item.canonical))
+                || remaining.iter().any(|earlier: &QueuedFolderCmd| {
+                    paths_overlap(&earlier.canonical, &item.canonical)
+                });
+            if blocked {
+                remaining.push_back(item);
+            } else {
+                self.active.push(item.canonical.clone());
+                ready.push(item);
+            }
+        }
+        self.pending = remaining;
+        ready
+    }
+}
+
+#[derive(Default)]
+struct ConfigQueue {
+    running: bool,
+    #[cfg(test)]
+    tasks: TaskSlots<()>,
+    pending: VecDeque<ConfigOp>,
+}
+
+impl ConfigQueue {
+    fn enqueue(&mut self, op: ConfigOp) -> bool {
+        if matches!(op, ConfigOp::SaveConfig(_))
+            && matches!(self.pending.back(), Some(ConfigOp::SaveConfig(_)))
+        {
+            self.pending.pop_back();
+        }
+        self.pending.push_back(op);
+        if self.running {
+            false
+        } else {
+            self.running = true;
+            true
+        }
+    }
+
+    fn stop(&mut self) {
+        self.running = false;
+        #[cfg(test)]
+        self.tasks.remove(&());
+    }
+
+    fn next(&mut self) -> Option<ConfigOp> {
+        let next = self.pending.pop_front();
+        if next.is_none() {
+            self.stop();
+        }
+        next
+    }
+}
+
+thread_local! {
+    static IN_GUARD_DROP: Cell<bool> = const { Cell::new(false) };
+}
+
+struct GuardDropScope(bool);
+
+impl GuardDropScope {
+    fn enter() -> Self {
+        let previous = IN_GUARD_DROP.with(|flag| flag.replace(true));
+        Self(previous)
+    }
+}
+
+impl Drop for GuardDropScope {
+    fn drop(&mut self) {
+        IN_GUARD_DROP.with(|flag| flag.set(self.0));
+    }
+}
+
+struct ConfigQueueGuard {
+    executor: Arc<Executor>,
+    active: bool,
+}
+
+impl ConfigQueueGuard {
+    fn new(executor: Arc<Executor>) -> Self {
+        Self {
+            executor,
+            active: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for ConfigQueueGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let can_spawn = self.executor.latch_and_allow_drop_respawn();
+        let restart = {
+            let mut queue = self
+                .executor
+                .config_queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if !can_spawn || queue.pending.is_empty() {
+                queue.stop();
+                false
+            } else {
+                true
+            }
+        };
+        if restart {
+            let _scope = GuardDropScope::enter();
+            self.executor.spawn_config_queue();
+        }
+    }
+}
+
+struct FolderSlotGuard {
+    executor: Arc<Executor>,
+    canonical: PathBuf,
+}
+
+impl Drop for FolderSlotGuard {
+    fn drop(&mut self) {
+        let can_spawn = self.executor.latch_and_allow_drop_respawn();
+        let ready = {
+            let mut scheduler = self
+                .executor
+                .folder_scheduler
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if can_spawn {
+                scheduler.finish(&self.canonical)
+            } else {
+                scheduler.release(&self.canonical);
+                Vec::new()
+            }
+        };
+        if !ready.is_empty() {
+            let _scope = GuardDropScope::enter();
+            for next in ready {
+                self.executor.spawn_folder_cmd(next);
+            }
+        }
+    }
+}
+
+impl Executor {
+    fn latch_and_allow_drop_respawn(&self) -> bool {
+        let reentrant = IN_GUARD_DROP.with(Cell::get);
+        if reentrant {
+            self.shutting_down.store(true, Ordering::Release);
+        }
+        !reentrant
+            && !self.shutting_down.load(Ordering::Acquire)
+            && tokio::runtime::Handle::try_current().is_ok()
+    }
+
+    fn spawn_if_running<M, T, Fut>(
+        self: &Arc<Self>,
+        mutex: &std::sync::Mutex<M>,
+        arg: T,
+        on_shutdown: impl FnOnce(&mut M, T),
+        #[cfg(test)] claim: impl FnOnce(&mut M, &T) -> u64,
+        #[cfg(test)] record: impl FnOnce(&mut M, u64, tokio::task::AbortHandle),
+        body: impl FnOnce(T) -> Fut,
+    ) where
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let mut state = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.shutting_down.load(Ordering::Acquire) {
+            on_shutdown(&mut state, arg);
+            return;
+        }
+        #[cfg(test)]
+        let task_id = claim(&mut state, &arg);
+        drop(state);
+
+        #[cfg(test)]
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
+        let fut = body(arg);
+        let handle = tokio::spawn(counted(&self.outstanding, async move {
+            #[cfg(test)]
+            let _ = ready_rx.await;
+            fut.await;
+        }));
+        #[cfg(test)]
+        {
+            let abort = handle.abort_handle();
+            let mut state = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+            record(&mut state, task_id, abort);
+            drop(state);
+            let _ = ready_tx.send(());
+        }
+        drop(handle);
+    }
+
+    fn spawn_config_queue(self: &Arc<Self>) {
+        self.spawn_if_running(
+            &self.config_queue,
+            (),
+            |queue, ()| queue.stop(),
+            #[cfg(test)]
+            |queue, ()| queue.tasks.claim(()),
+            #[cfg(test)]
+            |queue, id, abort| queue.tasks.record((), id, abort),
+            |()| {
+                let executor = Arc::clone(self);
+                let guard = ConfigQueueGuard::new(Arc::clone(&executor));
+                async move { executor.run_config_queue(guard).await }
+            },
+        );
+    }
+
+    fn enqueue_config(self: &Arc<Self>, op: ConfigOp) {
+        let start = {
+            let mut queue = self
+                .config_queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if self.shutting_down.load(Ordering::Acquire) {
+                false
+            } else {
+                queue.enqueue(op)
+            }
+        };
+        if start {
+            self.spawn_config_queue();
+        }
+    }
+
+    async fn run_config_queue(self: Arc<Self>, mut guard: ConfigQueueGuard) {
+        loop {
+            let next = {
+                let mut queue = self
+                    .config_queue
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if self.shutting_down.load(Ordering::Acquire) {
+                    queue.stop();
+                    None
+                } else {
+                    queue.next()
+                }
+            };
+            let Some(op) = next else {
+                guard.disarm();
+                return;
+            };
+            match op {
+                ConfigOp::SaveConfig(config) => self.save_config(config).await,
+                ConfigOp::SaveSignIn {
+                    credentials,
+                    copy_folder,
+                } => self.save_sign_in(credentials, copy_folder).await,
+            }
+        }
+    }
+
+    async fn route_folder_cmd(self: Arc<Self>, cmd: FolderCmd, asked: u64, _busy: Busy) {
+        if self.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
+        let port = Arc::clone(&self.ports.copy_folder);
+        let raw = cmd.folder().to_path_buf();
+        let lookup = raw.clone();
+        let canonical = match self.blocking(move || port.canonical(&lookup)).await {
+            Ok(canonical) => canonical,
+            Err(error) => {
+                tracing::warn!(%error, "the copy folder path could not be resolved");
+                raw
+            }
+        };
+        let ready = {
+            let mut scheduler = self
+                .folder_scheduler
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if self.shutting_down.load(Ordering::Acquire) {
+                return;
+            }
+            scheduler.enqueue(QueuedFolderCmd {
+                canonical,
+                cmd,
+                asked,
+            })
+        };
+        for item in ready {
+            self.spawn_folder_cmd(item);
+        }
+    }
+
+    fn spawn_folder_cmd(self: &Arc<Self>, item: QueuedFolderCmd) {
+        #[cfg(test)]
+        let record_key = item.canonical.clone();
+        self.spawn_if_running(
+            &self.folder_scheduler,
+            item,
+            |scheduler, item| scheduler.release(&item.canonical),
+            #[cfg(test)]
+            |scheduler, item| scheduler.tasks.claim(item.canonical.clone()),
+            #[cfg(test)]
+            |scheduler, id, abort| scheduler.tasks.record(record_key, id, abort),
+            |item| {
+                let QueuedFolderCmd {
+                    canonical,
+                    cmd,
+                    asked,
+                } = item;
+                let executor = Arc::clone(self);
+                let slot_guard = FolderSlotGuard {
+                    executor: Arc::clone(&executor),
+                    canonical,
+                };
+                async move {
+                    let _slot_guard = slot_guard;
+                    if executor.shutting_down.load(Ordering::Acquire) {
+                        return;
+                    }
+                    ASKED.scope(asked, executor.execute_folder(cmd)).await;
+                }
+            },
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
-    use jira_api::{JiraError, Person};
+    use jira_api::{Credentials, JiraError, LoopbackHttp, Person, Site, Token};
 
     use super::{
-        Backoff, ConfigWrites, PEOPLE_PAGES, growing_wait, jitter, keyless_retry, read_by_offset,
-        read_people, write_in_order,
+        Backoff, Busy, ConfigOp, ConfigQueue, Executor, FolderCmd, FolderScheduler, PEOPLE_PAGES,
+        Ports, Posted, QueuedFolderCmd, growing_wait, jitter, keyless_retry, read_by_offset,
+        read_people,
     };
+    use crate::app_model::{Cmd, Msg};
+    use crate::config::DebugOverrides;
     use crate::config_store::{Config, ConfigError, ConfigStore};
+    use crate::copy_folder::{CopyFile, CopyFolder, Verdict};
     use crate::jql::ListQuery;
+    use crate::snapshot::{Intent, Screen};
     use crate::state::groups::ListKind;
     use crate::state::issue_filter::IssueFilter;
+    use crate::state::kept_copy::FolderJudge;
     use crate::state::read_list::ReadAnswer;
     use crate::state::search_text::SearchText;
-    use crate::test_support::MemoryConfig;
+    use crate::test_support::{
+        CoreHarness, FakeConnector, FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig,
+        MemoryCopyFolder, TEST_SITE, with_captured_log,
+    };
+    use async_channel::Receiver;
+    use jira_api::local_jira::FakeJira;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
     fn person(id: &str) -> Person {
         Person {
@@ -2450,9 +3091,7 @@ mod tests {
         pages: &[(u32, Vec<Person>)],
     ) -> (Vec<u32>, Result<ReadAnswer<Person>, JiraError>) {
         let asked = Mutex::new(Vec::new());
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
+        let runtime = current_thread_runtime();
         let answer = runtime.block_on(read_people(|start| {
             asked.lock().unwrap().push(start);
             let page = pages
@@ -2467,9 +3106,7 @@ mod tests {
 
     fn read_numbers(pages: usize, answers: &[(Vec<u32>, bool)]) -> (Vec<u32>, (Vec<u32>, bool)) {
         let asked = Mutex::new(Vec::new());
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
+        let runtime = current_thread_runtime();
         let answer = runtime.block_on(read_by_offset(pages, u32::to_string, |start| {
             let mut asked = asked.lock().unwrap();
             let page = answers.get(asked.len()).cloned().unwrap_or_default();
@@ -2581,52 +3218,94 @@ mod tests {
         }
     }
 
-    #[derive(Default)]
-    struct OrderProbe {
-        writes: Mutex<ConfigWrites>,
-        left_open: AtomicBool,
-    }
-
-    impl ConfigStore for OrderProbe {
-        fn load(&self) -> Result<Option<Config>, ConfigError> {
-            Ok(None)
-        }
-
-        fn save(&self, _: &Config) -> Result<(), ConfigError> {
-            let open = self.writes.try_lock().is_ok();
-            self.left_open.store(open, Ordering::SeqCst);
-            Ok(())
+    fn sign_in_op(site: &str) -> ConfigOp {
+        ConfigOp::SaveSignIn {
+            credentials: Credentials {
+                site: Site::parse(site, LoopbackHttp::Allowed).unwrap(),
+                email: "ana@example.com".to_owned(),
+                token: Token::new("token"),
+            },
+            copy_folder: None,
         }
     }
 
     #[test]
-    fn an_older_choice_that_reaches_the_file_late_leaves_the_newer_one() {
-        let writes = Mutex::new(ConfigWrites::default());
-        let file = MemoryConfig::new();
+    fn config_queue_runs_one_worker_coalesces_configs_and_preserves_sign_in_order() {
+        let mut queue = ConfigQueue::default();
 
-        write_in_order(&writes, &file, 2, &choosing(6)).unwrap();
-        write_in_order(&writes, &file, 1, &choosing(5)).unwrap();
+        assert!(queue.enqueue(ConfigOp::SaveConfig(choosing(5))));
+        assert!(matches!(queue.next(), Some(ConfigOp::SaveConfig(c)) if c == choosing(5)));
 
-        assert_eq!(file.current(), Some(choosing(6)));
+        assert!(!queue.enqueue(ConfigOp::SaveConfig(choosing(6))));
+        assert!(!queue.enqueue(ConfigOp::SaveConfig(choosing(7))));
+        assert!(!queue.enqueue(sign_in_op("https://other.atlassian.net")));
+        assert!(!queue.enqueue(ConfigOp::SaveConfig(choosing(8))));
+
+        assert!(matches!(queue.next(), Some(ConfigOp::SaveConfig(c)) if c == choosing(7)));
+        assert!(matches!(
+            queue.next(),
+            Some(ConfigOp::SaveSignIn { credentials, .. })
+                if credentials.site.as_str() == "https://other.atlassian.net"
+        ));
+        assert!(matches!(queue.next(), Some(ConfigOp::SaveConfig(c)) if c == choosing(8)));
+        assert!(queue.next().is_none());
+
+        assert!(queue.enqueue(ConfigOp::SaveConfig(choosing(9))));
+    }
+
+    fn queued_folder(path: &str, serial: u64) -> QueuedFolderCmd {
+        let canonical = std::path::PathBuf::from(path);
+        QueuedFolderCmd {
+            canonical: canonical.clone(),
+            cmd: FolderCmd::Delete {
+                serial,
+                folder: canonical,
+                site: TEST_SITE.to_owned(),
+                keep: None,
+            },
+            asked: serial,
+        }
     }
 
     #[test]
-    fn no_other_config_write_can_start_while_one_is_being_written() {
-        let probe = OrderProbe::default();
+    fn folder_scheduler_serializes_overlapping_paths_without_blocking_disjoint_ones() {
+        let mut scheduler = FolderScheduler::default();
 
-        write_in_order(&probe.writes, &probe, 1, &choosing(5)).unwrap();
+        let started = scheduler.enqueue(queued_folder("/home/ana/notes/jira", 1));
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0].asked, 1);
 
-        assert!(!probe.left_open.load(Ordering::SeqCst));
-    }
+        assert!(
+            scheduler
+                .enqueue(queued_folder("/home/ana/notes/jira/sub", 2))
+                .is_empty()
+        );
+        let disjoint = scheduler.enqueue(queued_folder("/home/ana/work/copy", 3));
+        assert_eq!(disjoint.len(), 1);
+        assert_eq!(disjoint[0].asked, 3);
 
-    #[test]
-    fn a_save_that_arrives_after_a_newer_one_is_not_written() {
-        let mut writes = ConfigWrites::default();
+        assert!(
+            scheduler
+                .enqueue(queued_folder("/home/ana/notes", 4))
+                .is_empty()
+        );
+        assert!(
+            scheduler
+                .enqueue(queued_folder("/home/ana/notes/other", 5))
+                .is_empty()
+        );
 
-        assert!(writes.admit(2));
-        assert!(!writes.admit(1));
-        assert!(!writes.admit(2));
-        assert!(writes.admit(3));
+        let after_root = scheduler.finish(std::path::Path::new("/home/ana/notes/jira"));
+        assert_eq!(after_root.len(), 1);
+        assert_eq!(after_root[0].asked, 2);
+
+        let after_sub = scheduler.finish(std::path::Path::new("/home/ana/notes/jira/sub"));
+        assert_eq!(after_sub.len(), 1);
+        assert_eq!(after_sub[0].asked, 4);
+
+        let after_parent = scheduler.finish(std::path::Path::new("/home/ana/notes"));
+        assert_eq!(after_parent.len(), 1);
+        assert_eq!(after_parent[0].asked, 5);
     }
 
     #[test]
@@ -2670,5 +3349,655 @@ mod tests {
     #[test]
     fn a_wait_as_asked_is_exactly_retry_after() {
         assert_eq!(Backoff::AsAsked.wait(3, 2), Duration::from_secs(2));
+    }
+
+    type FolderOpsRx = Receiver<(FolderCmd, u64, Busy)>;
+
+    fn test_executor(
+        config: Arc<dyn ConfigStore>,
+        folder: Arc<dyn CopyFolder>,
+    ) -> (Arc<Executor>, Receiver<Posted>, FolderOpsRx) {
+        let (messages, messages_rx) = async_channel::unbounded();
+        let (events, _) = async_channel::unbounded();
+        let (folder_ops, folder_rx) = async_channel::unbounded();
+        let executor = Executor::new(
+            Ports {
+                connector: Arc::new(FakeConnector::new(FakeJira::mockup_world())),
+                credentials: Arc::new(FakeCredentialStore::new(KeychainMode::Works)),
+                config,
+                copy_folder: folder,
+                clock: Arc::new(ManualClock::new()),
+                overrides: DebugOverrides::default(),
+            },
+            messages,
+            Arc::new(AtomicU64::new(0)),
+            Arc::new(AtomicBool::new(false)),
+            events,
+            folder_ops,
+        );
+        (executor, messages_rx, folder_rx)
+    }
+
+    fn is_idle(executor: &Executor, messages_rx: &Receiver<Posted>) -> bool {
+        executor.outstanding.load(Ordering::SeqCst) == messages_rx.len() as u64
+    }
+
+    async fn await_until(what: &str, reached: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + crate::test_support::WAIT_TIMEOUT;
+        while !reached() {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    fn delete_cmd(path: &str, serial: u64) -> Cmd {
+        Cmd::DeleteCopy {
+            serial,
+            folder: PathBuf::from(path),
+            site: TEST_SITE.to_owned(),
+            keep: None,
+        }
+    }
+
+    fn current_thread_runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    struct MemoryRunner {
+        config: Arc<MemoryConfig>,
+        folder: Arc<MemoryCopyFolder>,
+        executor: Arc<Executor>,
+        messages_rx: Receiver<Posted>,
+        folder_rx: FolderOpsRx,
+        runtime: tokio::runtime::Runtime,
+    }
+
+    fn memory_runner() -> MemoryRunner {
+        let config = Arc::new(MemoryConfig::new());
+        let folder = Arc::new(MemoryCopyFolder::new());
+        let (executor, messages_rx, folder_rx) =
+            test_executor(Arc::clone(&config) as _, Arc::clone(&folder) as _);
+        MemoryRunner {
+            config,
+            folder,
+            executor,
+            messages_rx,
+            folder_rx,
+            runtime: current_thread_runtime(),
+        }
+    }
+
+    async fn route_delete(
+        executor: &Arc<Executor>,
+        folder_rx: &FolderOpsRx,
+        path: &str,
+        serial: u64,
+    ) {
+        assert!(
+            executor
+                .dispatch_immediate(delete_cmd(path, serial), serial)
+                .is_none()
+        );
+        let (cmd, asked, busy) = folder_rx.recv().await.unwrap();
+        Arc::clone(executor)
+            .route_folder_cmd(cmd, asked, busy)
+            .await;
+    }
+
+    enum CanonicalBehavior {
+        Block {
+            entered: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+            release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+        },
+        Panic,
+    }
+
+    struct ScriptedCopyFolder {
+        canonical: CanonicalBehavior,
+        panic_judge: bool,
+        panic_delete: AtomicBool,
+        deleted: Mutex<Vec<PathBuf>>,
+    }
+
+    impl CopyFolder for ScriptedCopyFolder {
+        fn canonical(&self, folder: &Path) -> PathBuf {
+            match &self.canonical {
+                CanonicalBehavior::Block { entered, release } => {
+                    if let Some(tx) = entered.lock().unwrap().take() {
+                        let _ = tx.send(());
+                    }
+                    let _ = release.lock().unwrap().recv();
+                    folder.to_path_buf()
+                }
+                CanonicalBehavior::Panic => panic!("simulated canonical panic"),
+            }
+        }
+
+        fn judge(&self, _folder: &Path, _site: &str) -> Verdict {
+            assert!(!self.panic_judge, "simulated judge panic");
+            Verdict::Accepted
+        }
+
+        fn write(
+            &self,
+            _folder: &Path,
+            _site: &str,
+            _files: &[CopyFile],
+        ) -> Vec<Result<crate::copy_folder::Wrote, crate::copy_folder::CopyError>> {
+            Vec::new()
+        }
+
+        fn delete_copy(&self, folder: &Path, _site: &str, _keep: Option<&Path>) -> usize {
+            assert!(
+                !self.panic_delete.load(Ordering::Acquire),
+                "simulated delete panic"
+            );
+            self.deleted.lock().unwrap().push(folder.to_path_buf());
+            0
+        }
+
+        fn home(&self) -> Option<PathBuf> {
+            None
+        }
+    }
+
+    struct BlockedCanonical {
+        folder: Arc<ScriptedCopyFolder>,
+        executor: Arc<Executor>,
+        folder_rx: FolderOpsRx,
+        entered_rx: std::sync::mpsc::Receiver<()>,
+        release_tx: std::sync::mpsc::Sender<()>,
+    }
+
+    impl BlockedCanonical {
+        fn new() -> Self {
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            let folder = Arc::new(ScriptedCopyFolder {
+                canonical: CanonicalBehavior::Block {
+                    entered: std::sync::Mutex::new(Some(entered_tx)),
+                    release: std::sync::Mutex::new(release_rx),
+                },
+                panic_judge: false,
+                panic_delete: AtomicBool::new(false),
+                deleted: Mutex::new(Vec::new()),
+            });
+            let (executor, _messages_rx, folder_rx) =
+                test_executor(Arc::new(MemoryConfig::new()), Arc::clone(&folder) as _);
+            Self {
+                folder,
+                executor,
+                folder_rx,
+                entered_rx,
+                release_tx,
+            }
+        }
+
+        async fn start_delete(&self, path: &str, serial: u64) -> tokio::task::JoinHandle<()> {
+            assert!(
+                self.executor
+                    .dispatch_immediate(delete_cmd(path, serial), serial)
+                    .is_none()
+            );
+            assert_eq!(self.executor.outstanding.load(Ordering::SeqCst), 1);
+            let (cmd, asked, busy) = self.folder_rx.recv().await.unwrap();
+            let router =
+                tokio::spawn(Arc::clone(&self.executor).route_folder_cmd(cmd, asked, busy));
+            await_until("canonical entered blocking pool", || {
+                self.entered_rx.try_recv().is_ok()
+            })
+            .await;
+            router
+        }
+    }
+
+    impl MemoryRunner {
+        async fn route_delete(&self, path: &str, serial: u64) {
+            route_delete(&self.executor, &self.folder_rx, path, serial).await;
+        }
+
+        async fn hold_first_and_queue_second_config(&self) -> crate::test_support::StoreHold {
+            let hold = self.config.hold_save();
+            self.executor
+                .enqueue_config(ConfigOp::SaveConfig(choosing(1)));
+            await_until("config save held", || self.config.held_calls() == 1).await;
+            self.executor
+                .enqueue_config(ConfigOp::SaveConfig(choosing(2)));
+            hold
+        }
+
+        async fn abort_held_config(&self, active: u64, queued: Option<u64>) {
+            let hold = self.config.hold_save();
+            self.executor
+                .enqueue_config(ConfigOp::SaveConfig(choosing(active)));
+            await_until("config save held", || self.config.held_calls() == 1).await;
+            if let Some(next) = queued {
+                self.executor
+                    .enqueue_config(ConfigOp::SaveConfig(choosing(next)));
+            }
+            let abort = self
+                .executor
+                .config_queue
+                .lock()
+                .unwrap()
+                .tasks
+                .tasks
+                .get(&())
+                .cloned()
+                .unwrap();
+            abort.abort();
+            await_until("aborted config task finished", || abort.is_finished()).await;
+            hold.release();
+            await_until("config queue drained", || {
+                is_idle(&self.executor, &self.messages_rx)
+                    && self.config.saves().contains(&choosing(active))
+            })
+            .await;
+            assert!(!self.executor.config_queue.lock().unwrap().running);
+        }
+    }
+
+    #[test]
+    fn raii_guards_recover_config_queue_folder_scheduler_and_folder_outstanding_on_drop() {
+        let runner = memory_runner();
+        runner.runtime.block_on(async {
+            runner.abort_held_config(1, Some(2)).await;
+            let mut saves = runner.config.saves();
+            assert_eq!(saves.len(), 2);
+            saves.sort_by_key(|config| config.boards.get("MULTI").copied());
+            assert_eq!(saves, vec![choosing(1), choosing(2)]);
+
+            runner.abort_held_config(3, None).await;
+            let mut saves = runner.config.saves();
+            assert_eq!(saves.len(), 3);
+            saves.sort_by_key(|config| config.boards.get("MULTI").copied());
+            assert_eq!(saves, vec![choosing(1), choosing(2), choosing(3)]);
+
+            let del_hold = runner.folder.hold_delete();
+            runner.route_delete("/home/ana/notes/jira", 1).await;
+            await_until("first delete held", || runner.folder.held_calls() == 1).await;
+
+            runner.route_delete("/home/ana/notes/jira/sub", 2).await;
+
+            let first_folder_task = {
+                let scheduler = runner.executor.folder_scheduler.lock().unwrap();
+                assert!(
+                    !scheduler
+                        .tasks
+                        .tasks
+                        .contains_key(Path::new("/home/ana/notes/jira/sub"))
+                );
+                scheduler
+                    .tasks
+                    .tasks
+                    .get(Path::new("/home/ana/notes/jira"))
+                    .cloned()
+                    .unwrap()
+            };
+            first_folder_task.abort();
+            await_until("aborted folder task finished", || {
+                first_folder_task.is_finished()
+            })
+            .await;
+            del_hold.release();
+            await_until("overlapping folder delete drained", || {
+                is_idle(&runner.executor, &runner.messages_rx) && runner.folder.deleted().len() >= 2
+            })
+            .await;
+            let mut deleted = runner.folder.deleted();
+            assert_eq!(deleted.len(), 2);
+            deleted.sort();
+            assert_eq!(
+                deleted,
+                vec![
+                    (PathBuf::from("/home/ana/notes/jira"), TEST_SITE.to_owned()),
+                    (
+                        PathBuf::from("/home/ana/notes/jira/sub"),
+                        TEST_SITE.to_owned(),
+                    ),
+                ]
+            );
+            assert_eq!(
+                runner.executor.folder_scheduler.lock().unwrap().active,
+                Vec::<PathBuf>::new()
+            );
+            assert_eq!(
+                runner
+                    .executor
+                    .folder_scheduler
+                    .lock()
+                    .unwrap()
+                    .tasks
+                    .tasks
+                    .keys()
+                    .collect::<Vec<_>>(),
+                Vec::<&PathBuf>::new()
+            );
+            let mut posted = Vec::new();
+            while let Ok(item) = runner.messages_rx.try_recv() {
+                posted.push(item.msg);
+            }
+            assert_eq!(posted.len(), 1);
+            assert!(matches!(
+                &posted[0],
+                Msg::CopyDeleted {
+                    serial: 2,
+                    folder,
+                    failed: 0,
+                } if folder == Path::new("/home/ana/notes/jira/sub")
+            ));
+        });
+    }
+
+    #[test]
+    fn route_folder_cmd_releases_outstanding_on_live_abort_and_router_shutdown() {
+        let blocked = BlockedCanonical::new();
+        let runtime = current_thread_runtime();
+        runtime.block_on(async {
+            let router = blocked.start_delete("/home/ana/work", 3).await;
+            router.abort();
+            let _ = router.await;
+            blocked.release_tx.send(()).unwrap();
+            await_until("aborted route_folder_cmd released outstanding", || {
+                blocked.executor.outstanding.load(Ordering::SeqCst) == 0
+            })
+            .await;
+
+            assert!(
+                blocked
+                    .executor
+                    .dispatch_immediate(delete_cmd("/home/ana/work", 4), 4)
+                    .is_none()
+            );
+            let outstanding = Arc::clone(&blocked.executor.outstanding);
+            assert_eq!(outstanding.load(Ordering::SeqCst), 1);
+            drop(blocked);
+            assert_eq!(outstanding.load(Ordering::SeqCst), 0);
+        });
+    }
+
+    #[test]
+    fn runtime_shutdown_does_not_recurse_or_chain_pending_guards() {
+        let parent = PathBuf::from("/home/ana/notes/jira");
+        let sub = PathBuf::from("/home/ana/notes/jira/sub");
+        let expected_delete = vec![(parent.clone(), TEST_SITE.to_owned())];
+
+        let config_runner = memory_runner();
+        let cfg_hold = config_runner
+            .runtime
+            .block_on(config_runner.hold_first_and_queue_second_config());
+        config_runner.runtime.shutdown_background();
+        cfg_hold.release();
+
+        assert!(config_runner.executor.shutting_down.load(Ordering::Acquire));
+        {
+            let queue = config_runner.executor.config_queue.lock().unwrap();
+            assert!(!queue.running);
+            assert_eq!(queue.pending.len(), 1);
+            assert!(matches!(
+                queue.pending.front(),
+                Some(ConfigOp::SaveConfig(config)) if *config == choosing(2)
+            ));
+        }
+        crate::test_support::wait_until("initial config save recorded", || {
+            !config_runner.config.saves().is_empty()
+        });
+        assert_eq!(config_runner.config.saves(), vec![choosing(1)]);
+
+        let folder_runner = memory_runner();
+        let del_hold = folder_runner.folder.hold_delete();
+        folder_runner.runtime.block_on(async {
+            folder_runner.route_delete("/home/ana/notes/jira", 1).await;
+            await_until("folder delete held", || {
+                folder_runner.folder.held_calls() == 1
+            })
+            .await;
+
+            folder_runner
+                .route_delete("/home/ana/notes/jira/a", 2)
+                .await;
+            folder_runner
+                .route_delete("/home/ana/notes/jira/b", 3)
+                .await;
+            for seq in 4..=21 {
+                folder_runner
+                    .route_delete("/home/ana/notes/jira/sub", seq)
+                    .await;
+            }
+        });
+        folder_runner.runtime.shutdown_background();
+        del_hold.release();
+
+        assert!(folder_runner.executor.shutting_down.load(Ordering::Acquire));
+        {
+            let scheduler = folder_runner.executor.folder_scheduler.lock().unwrap();
+            assert_eq!(scheduler.active, Vec::<PathBuf>::new());
+            assert_eq!(scheduler.pending.len(), 17);
+        }
+        crate::test_support::wait_until("initial parent delete recorded", || {
+            !folder_runner.folder.deleted().is_empty()
+        });
+        assert_eq!(folder_runner.folder.deleted(), expected_delete);
+
+        let harness = CoreHarness::builder().start();
+        let folder = Arc::clone(&harness.folder);
+        let config = Arc::clone(&harness.config);
+        harness.sign_in();
+        harness.send(Intent::OpenSettings);
+        harness.send(Intent::PressKeepCopy);
+        let serial = harness.pick_serial();
+        harness.send(Intent::FolderPicked {
+            serial,
+            folder: Some(parent),
+        });
+        let saves_before = config.saves().len();
+        let written_before = folder.written().len();
+
+        let handle_hold = config.hold_save();
+        let handle_del_hold = folder.hold_delete();
+        harness.send(Intent::ChooseFolder);
+        let move_serial = harness.pick_serial();
+        harness.send_without_settling(Intent::FolderPicked {
+            serial: move_serial,
+            folder: Some(sub.clone()),
+        });
+        crate::test_support::wait_until("harness config save and folder delete held", || {
+            config.held_calls() == 1 && folder.held_calls() == 1 && harness.waits_only_on(2)
+        });
+        assert_eq!((config.held_calls(), folder.held_calls()), (1, 1));
+
+        harness.send_without_settling(Intent::PressKeepCopy);
+        crate::test_support::wait_until("second overlapping folder command queued", || {
+            harness.waits_only_on(2)
+                && matches!(
+                    &harness.snapshot().screen,
+                    Screen::Main(main) if main.settings.as_ref().is_some_and(|s| s.deleting)
+                )
+        });
+        drop(harness);
+        handle_hold.release();
+        handle_del_hold.release();
+
+        crate::test_support::wait_until("held harness ops recorded", || {
+            !folder.deleted().is_empty() && config.saves().len() > saves_before
+        });
+        assert_eq!(folder.deleted(), expected_delete);
+        assert_eq!(folder.written().len(), written_before);
+        assert_eq!(config.saves().len(), saves_before + 1);
+        assert_eq!(config.saves().last().unwrap().copy_folder, Some(sub));
+    }
+
+    #[test]
+    fn latched_shutdown_stops_queued_config_saves_and_folder_routes_across_awaits() {
+        let runner = memory_runner();
+        runner.runtime.block_on(async {
+            let hold = runner.hold_first_and_queue_second_config().await;
+            runner.executor.shutting_down.store(true, Ordering::Release);
+            hold.release();
+            await_until("config queue exited on shutdown", || {
+                is_idle(&runner.executor, &runner.messages_rx)
+            })
+            .await;
+            {
+                let queue = runner.executor.config_queue.lock().unwrap();
+                assert!(!queue.running);
+                assert_eq!(queue.pending.len(), 1);
+            }
+            assert_eq!(runner.config.saves(), vec![choosing(1)]);
+
+            runner.executor.config_queue.lock().unwrap().running = true;
+            runner.executor.spawn_config_queue();
+            assert!(!runner.executor.config_queue.lock().unwrap().running);
+            assert_eq!(runner.config.saves(), vec![choosing(1)]);
+
+            let item = queued_folder("/home/ana/notes/late", 6);
+            runner
+                .executor
+                .folder_scheduler
+                .lock()
+                .unwrap()
+                .active
+                .push(item.canonical.clone());
+            runner.executor.spawn_folder_cmd(item);
+            assert_eq!(
+                runner.executor.folder_scheduler.lock().unwrap().active,
+                Vec::<PathBuf>::new()
+            );
+            assert_eq!(runner.folder.deleted(), Vec::<(PathBuf, String)>::new());
+        });
+
+        let blocked = BlockedCanonical::new();
+        let runtime = current_thread_runtime();
+        runtime.block_on(async {
+            let router = blocked.start_delete("/home/ana/work", 5).await;
+            blocked
+                .executor
+                .shutting_down
+                .store(true, Ordering::Release);
+            blocked.release_tx.send(()).unwrap();
+            router.await.unwrap();
+            assert_eq!(blocked.executor.outstanding.load(Ordering::SeqCst), 0);
+            assert_eq!(
+                *blocked.folder.deleted.lock().unwrap(),
+                Vec::<PathBuf>::new()
+            );
+            let scheduler = blocked.executor.folder_scheduler.lock().unwrap();
+            assert_eq!(scheduler.active, Vec::<PathBuf>::new());
+            assert_eq!(scheduler.pending.len(), 0);
+        });
+    }
+
+    struct PanickingConfigStore;
+
+    impl ConfigStore for PanickingConfigStore {
+        fn load(&self) -> Result<Option<Config>, ConfigError> {
+            Ok(None)
+        }
+
+        fn save(&self, _config: &Config) -> Result<(), ConfigError> {
+            panic!("simulated save panic");
+        }
+    }
+
+    #[test]
+    fn save_config_logs_warning_when_blocking_task_panics() {
+        let folder = Arc::new(MemoryCopyFolder::new());
+        let (executor, _messages_rx, _folder_rx) =
+            test_executor(Arc::new(PanickingConfigStore), folder);
+        let runtime = current_thread_runtime();
+
+        let ((), logged) = with_captured_log(|| {
+            runtime.block_on(executor.save_config(choosing(1)));
+        });
+
+        assert!(
+            logged.contains("the settings save did not finish"),
+            "{logged}"
+        );
+    }
+
+    #[test]
+    fn folder_blocking_task_panics_log_warnings_and_fall_back() {
+        let folder = Arc::new(ScriptedCopyFolder {
+            canonical: CanonicalBehavior::Panic,
+            panic_judge: true,
+            panic_delete: AtomicBool::new(false),
+            deleted: Mutex::new(Vec::new()),
+        });
+        let (executor, messages_rx, folder_rx) = test_executor(
+            Arc::new(MemoryConfig::new()),
+            Arc::clone(&folder) as Arc<dyn CopyFolder>,
+        );
+        let runtime = current_thread_runtime();
+
+        let ((), logged) = with_captured_log(|| {
+            runtime.block_on(async {
+                route_delete(&executor, &folder_rx, "/home/ana/raw", 7).await;
+                await_until("fallback delete finished", || {
+                    is_idle(&executor, &messages_rx)
+                })
+                .await;
+
+                executor
+                    .judge_folder(
+                        9,
+                        PathBuf::from("/home/ana/bad"),
+                        TEST_SITE.to_owned(),
+                        None,
+                    )
+                    .await;
+
+                folder.panic_delete.store(true, Ordering::Release);
+                route_delete(&executor, &folder_rx, "/home/ana/boom", 11).await;
+                await_until("panicking delete settled", || {
+                    is_idle(&executor, &messages_rx)
+                })
+                .await;
+            });
+        });
+
+        assert!(
+            logged.contains("the copy folder path could not be resolved"),
+            "{logged}"
+        );
+        assert!(
+            logged.contains("the copy folder check did not finish"),
+            "{logged}"
+        );
+        assert!(
+            logged.contains("the copy deletion did not finish"),
+            "{logged}"
+        );
+        assert_eq!(
+            *folder.deleted.lock().unwrap(),
+            vec![PathBuf::from("/home/ana/raw")]
+        );
+        assert!(matches!(
+            messages_rx.try_recv().unwrap().msg,
+            Msg::CopyDeleted {
+                serial: 7,
+                ref folder,
+                failed: 0,
+            } if folder == Path::new("/home/ana/raw")
+        ));
+        assert!(matches!(
+            messages_rx.try_recv().unwrap().msg,
+            Msg::FolderJudged {
+                epoch: 9,
+                ref folder,
+                outcome: FolderJudge::Verdict(Verdict::Refused),
+            } if folder == Path::new("/home/ana/bad")
+        ));
+        assert!(matches!(
+            messages_rx.try_recv().unwrap().msg,
+            Msg::CopyDeleted {
+                serial: 11,
+                ref folder,
+                failed: 1,
+            } if folder == Path::new("/home/ana/boom")
+        ));
     }
 }

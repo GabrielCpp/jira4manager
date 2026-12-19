@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -207,6 +208,51 @@ impl HarnessBuilder {
     }
 }
 
+fn settle_core_within(handle: &CoreHandle, held: impl Fn() -> u64, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    let mut last = handle.revision();
+    let mut quiet = 0;
+    while quiet < 20 {
+        assert!(
+            Instant::now() < deadline,
+            "core did not settle within {timeout:?} (revision={last}, held={})",
+            held()
+        );
+        sleep(Duration::from_millis(3));
+        let now = handle.revision();
+        if now == last && handle.waits_only_on(held()) {
+            quiet += 1;
+        } else {
+            quiet = 0;
+            last = now;
+        }
+    }
+}
+
+pub fn settle_core(handle: &CoreHandle, held: impl Fn() -> u64) {
+    settle_core_within(handle, held, Duration::from_secs(10));
+}
+
+fn drain_events_with_pick(
+    events: &Receiver<CoreEvent>,
+    mut sink: impl FnMut(CoreEvent),
+) -> Option<u64> {
+    let mut serial = None;
+    while let Ok(event) = events.try_recv() {
+        if let CoreEvent::PickFolder { serial: next } = event {
+            serial = Some(next);
+        }
+        sink(event);
+    }
+    serial
+}
+
+#[must_use]
+pub fn expect_pick_serial(events: &Receiver<CoreEvent>) -> u64 {
+    drain_events_with_pick(events, |_| {})
+        .unwrap_or_else(|| panic!("expected CoreEvent::PickFolder"))
+}
+
 #[must_use]
 pub fn start_core(
     keychain: &Arc<FakeCredentialStore>,
@@ -252,6 +298,8 @@ fn launch(
         connector,
         holds: Vec::new(),
         events,
+        pending_events: Mutex::new(Vec::new()),
+        last_pick: AtomicU64::new(0),
         snapshots,
     };
     harness.settle();
@@ -268,6 +316,8 @@ pub struct CoreHarness {
     pub connector: Arc<FakeConnector>,
     holds: Vec<StoreHold>,
     events: Receiver<CoreEvent>,
+    pending_events: Mutex<Vec<CoreEvent>>,
+    last_pick: AtomicU64,
     snapshots: Receiver<Snapshot>,
 }
 
@@ -337,21 +387,9 @@ impl CoreHarness {
     }
 
     pub fn settle(&self) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut last = self.handle.revision();
-        let mut quiet = 0;
-        while quiet < 20 && Instant::now() < deadline {
-            sleep(Duration::from_millis(3));
-            let now = self.handle.revision();
-            let held =
-                self.keychain.held_calls() + self.config.held_calls() + self.folder.held_calls();
-            if now == last && self.handle.waits_only_on(held) {
-                quiet += 1;
-            } else {
-                quiet = 0;
-                last = now;
-            }
-        }
+        settle_core(&self.handle, || {
+            self.keychain.held_calls() + self.config.held_calls() + self.folder.held_calls()
+        });
     }
 
     pub fn settle_until(&self, reached: impl Fn(&Snapshot) -> bool) {
@@ -367,12 +405,34 @@ impl CoreHarness {
     }
 
     #[must_use]
-    pub fn events(&self) -> Vec<CoreEvent> {
-        let mut seen = Vec::new();
-        while let Ok(event) = self.events.try_recv() {
-            seen.push(event);
+    pub fn waits_only_on(&self, held: u64) -> bool {
+        self.handle.waits_only_on(held)
+    }
+
+    fn drain_events(&self) {
+        let mut pending = self
+            .pending_events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(serial) = drain_events_with_pick(&self.events, |event| pending.push(event)) {
+            self.last_pick.store(serial, Ordering::SeqCst);
         }
-        seen
+    }
+
+    #[must_use]
+    pub fn pick_serial(&self) -> u64 {
+        self.drain_events();
+        self.last_pick.load(Ordering::SeqCst)
+    }
+
+    #[must_use]
+    pub fn events(&self) -> Vec<CoreEvent> {
+        self.drain_events();
+        let mut pending = self
+            .pending_events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *pending)
     }
 
     #[must_use]
@@ -382,5 +442,57 @@ impl CoreHarness {
             seen.push(snapshot);
         }
         seen
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::panic_message;
+
+    #[test]
+    fn settle_core_panics_on_timeout_and_expect_pick_serial_panics_when_missing() {
+        let (tx, rx) = async_channel::unbounded::<CoreEvent>();
+        let missing = std::panic::catch_unwind(|| expect_pick_serial(&rx)).unwrap_err();
+        assert!(
+            panic_message(&*missing).contains("expected CoreEvent::PickFolder"),
+            "missing event panic message did not match"
+        );
+
+        tx.try_send(CoreEvent::PickFolder { serial: 7 }).unwrap();
+        assert_eq!(expect_pick_serial(&rx), 7);
+
+        let harness = CoreHarness::builder().start();
+        harness.sign_in();
+        assert!(matches!(harness.snapshot().screen, Screen::Main(_)));
+
+        let held_judge = harness.folder.hold_judge();
+        harness.send(Intent::OpenSettings);
+        harness.send(Intent::PressKeepCopy);
+        let serial = harness.pick_serial();
+        assert!(serial > 0);
+        harness.send_without_settling(Intent::FolderPicked {
+            serial,
+            folder: Some(std::path::PathBuf::from("/home/ana/notes/jira")),
+        });
+        settle_core_within(
+            &harness.handle,
+            || harness.folder.held_calls(),
+            Duration::from_secs(2),
+        );
+        assert_eq!(harness.folder.held_calls(), 1);
+        settle_core_within(&harness.handle, || 1, Duration::from_secs(2));
+
+        let timed_out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            settle_core_within(&harness.handle, || 0, Duration::from_millis(200));
+        }))
+        .unwrap_err();
+        assert!(
+            panic_message(&*timed_out).contains("core did not settle within"),
+            "timeout panic message did not match"
+        );
+
+        held_judge.release();
+        harness.settle();
     }
 }

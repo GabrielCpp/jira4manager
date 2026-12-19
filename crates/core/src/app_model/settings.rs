@@ -19,8 +19,8 @@ impl AppModel {
     }
 
     pub(super) fn settings_intent(&mut self, intent: Intent) -> Vec<Cmd> {
-        if let Intent::FolderPicked { folder } = intent {
-            return self.folder_picked(folder);
+        if let Intent::FolderPicked { serial, folder } = intent {
+            return self.folder_picked(serial, folder);
         }
         if self.place != Place::Main {
             return Vec::new();
@@ -33,9 +33,29 @@ impl AppModel {
                 }
                 Vec::new()
             }
-            Intent::PressKeepCopy => self.ask_for_folder(SettingsTarget::Keep),
-            Intent::ChooseFolder => self.ask_for_folder(SettingsTarget::Choose),
+            Intent::PressKeepCopy => {
+                self.act_on_copy(SettingsTarget::Keep, AppModel::turn_off_copy)
+            }
+            Intent::ChooseFolder => {
+                self.act_on_copy(SettingsTarget::Choose, AppModel::choose_folder_while_on)
+            }
             _ => Vec::new(),
+        }
+    }
+
+    fn act_on_copy(
+        &mut self,
+        off_opener: SettingsTarget,
+        when_on: fn(&mut Self) -> Vec<Cmd>,
+    ) -> Vec<Cmd> {
+        match &self.kept_copy {
+            KeptCopy::On(_) => when_on(self),
+            KeptCopy::Off => self.ask_for_folder(off_opener),
+            KeptCopy::Choosing { .. }
+            | KeptCopy::Judging { .. }
+            | KeptCopy::ChoosingOn { .. }
+            | KeptCopy::JudgingOn { .. }
+            | KeptCopy::Deleting { .. } => Vec::new(),
         }
     }
 
@@ -95,16 +115,27 @@ impl AppModel {
     pub(super) fn settings_view(&self) -> Option<SettingsView> {
         let pane = self.settings.as_ref()?;
         let keeping = self.kept_copy.keeping();
-        let folder = match keeping {
-            Some(keeping) => shown_path(keeping.folder(), self.home.as_deref()),
-            None => copy::NO_FOLDER.to_owned(),
+        let deleting = self.kept_copy.deleting_folder();
+        let folder = match (keeping, deleting) {
+            (Some(keeping), _) => shown_path(keeping.folder(), self.home.as_deref()),
+            (None, Some(folder)) => shown_path(folder, self.home.as_deref()),
+            (None, None) => copy::NO_FOLDER.to_owned(),
         };
         let write_failed = keeping
             .filter(|keeping| keeping.write_failed())
             .map(|_| copy::copy_not_written(&folder));
+        let busy = match &self.kept_copy {
+            KeptCopy::Choosing { .. } | KeptCopy::ChoosingOn { .. } => true,
+            KeptCopy::Off
+            | KeptCopy::Judging { .. }
+            | KeptCopy::On(_)
+            | KeptCopy::JudgingOn { .. }
+            | KeptCopy::Deleting { .. } => false,
+        };
         Some(SettingsView {
             on: keeping.is_some(),
-            busy: matches!(self.kept_copy, KeptCopy::Choosing { .. }),
+            busy,
+            deleting: deleting.is_some(),
             folder,
             write_failed,
             refusal: pane.refusal.clone(),
