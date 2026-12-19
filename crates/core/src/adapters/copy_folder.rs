@@ -2,12 +2,12 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read as _, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::copy_folder::{CopyError, CopyFile, CopyFolder, Verdict, Wrote};
 use crate::state::copy_file::{
-    self, EPIC_FILE, EPICS, ISSUE_FOLDERS, RECORD_FILE, STORIES, STORY_FILE,
+    self, EPIC_FILE, EPICS, FileOwner, ISSUE_LAYOUTS, RECORD_FILE, STORIES, STORY_FILE, Slot,
 };
 
 const FRONT_LIMIT: u64 = 64 * 1024;
@@ -114,8 +114,19 @@ fn is_ours(path: &Path, site: &str) -> bool {
     head_of(path).is_some_and(|head| copy_file::ours(&head, site))
 }
 
-fn is_cut_short(path: &Path, site: &str) -> bool {
-    head_of(path).is_some_and(|head| copy_file::cut_short(&head, site))
+fn classify_file(path: &Path, site: &str) -> FileOwner {
+    let Some(head) = head_of(path) else {
+        return FileOwner::Foreign;
+    };
+    if path.file_name().is_some_and(is_part) {
+        copy_file::classify_part(&head, site)
+    } else {
+        copy_file::classify(&head, site)
+    }
+}
+
+fn is_app_file(path: &Path, site: &str) -> bool {
+    matches!(classify_file(path, site), FileOwner::Ours)
 }
 
 fn is_not_ours(path: &Path, site: &str) -> bool {
@@ -158,7 +169,7 @@ fn real_folders_in(folder: &Path, path: &Path) -> Vec<PathBuf> {
 
 fn folders_at(
     folder: &Path,
-    levels: &[Option<&str>],
+    layout: &[Slot],
     listed: &mut HashMap<PathBuf, Vec<PathBuf>>,
 ) -> Vec<PathBuf> {
     let mut within = |path: &PathBuf| {
@@ -167,21 +178,22 @@ fn folders_at(
             .or_insert_with(|| real_folders_in(folder, path))
             .clone()
     };
-    let parents = levels
+    layout
         .iter()
-        .fold(vec![folder.to_path_buf()], |held, level| match level {
-            Some(name) => held.iter().map(|path| path.join(name)).collect(),
-            None => held.iter().flat_map(&mut within).collect(),
-        });
-    parents.iter().flat_map(within).collect()
+        .fold(vec![folder.to_path_buf()], |held, slot| match slot {
+            Slot::Fixed(name) => held.iter().map(|path| path.join(name)).collect(),
+            Slot::Project | Slot::TypeSlug | Slot::Issue => {
+                held.iter().flat_map(&mut within).collect()
+            }
+        })
 }
 
 fn folders_of(folder: &Path, keys: &HashSet<&str>) -> HashMap<String, Vec<PathBuf>> {
     let mut found: HashMap<String, Vec<PathBuf>> = HashMap::new();
     let mut listed = HashMap::new();
-    for path in ISSUE_FOLDERS
+    for path in ISSUE_LAYOUTS
         .iter()
-        .flat_map(|levels| folders_at(folder, levels, &mut listed))
+        .flat_map(|layout| folders_at(folder, layout, &mut listed))
     {
         if let Some(key) = path.file_name().and_then(OsStr::to_str)
             && keys.contains(key)
@@ -295,7 +307,9 @@ fn remove_elsewhere(
 }
 
 fn is_app_part(path: &Path, site: &str) -> bool {
-    path.file_name().is_some_and(is_part) && (is_ours(path, site) || is_cut_short(path, site))
+    path.file_name().is_some_and(is_part)
+        && head_of(path)
+            .is_some_and(|head| copy_file::classify_part(&head, site) == FileOwner::Ours)
 }
 
 fn is_part(name: &OsStr) -> bool {
@@ -306,7 +320,227 @@ fn is_part(name: &OsStr) -> bool {
         .is_some_and(|(process, number)| digits(process) && digits(number))
 }
 
+struct DeleteWalk {
+    failed: usize,
+    removed: bool,
+    remaining: bool,
+    other_site: bool,
+}
+
+fn is_dir_empty(folder: &Path) -> std::io::Result<bool> {
+    Ok(fs::read_dir(folder)?.next().is_none())
+}
+
+fn warn_empty_dir_removal(root: &Path, path: &Path, error: &std::io::Error) {
+    let at = path.strip_prefix(root).unwrap_or(path).display();
+    tracing::warn!(%error, path = %at, "an empty folder of the copy could not be removed");
+}
+
+fn prune_empty_layout_dirs(root: &Path, candidates: Vec<(PathBuf, PathBuf)>, keep: Option<&Path>) {
+    for (path, canon) in candidates {
+        if !matches!(is_dir_empty(&path), Ok(true)) {
+            continue;
+        }
+        if let Err(error) = remove_if_empty(&path) {
+            warn_empty_dir_removal(root, &path, &error);
+            continue;
+        }
+        let mut current = path.parent();
+        let mut canon_cur = canon.parent();
+        while let (Some(dir), Some(canon_dir)) = (current, canon_cur) {
+            if dir == root {
+                break;
+            }
+            let relative = dir.strip_prefix(root).unwrap_or(dir);
+            if keep.is_some_and(|kept| kept.starts_with(canon_dir))
+                || !copy_file::is_copy_layout_dir(relative)
+                || !matches!(is_dir_empty(dir), Ok(true))
+            {
+                break;
+            }
+            if let Err(error) = remove_if_empty(dir) {
+                warn_empty_dir_removal(root, dir, &error);
+                break;
+            }
+            current = dir.parent();
+            canon_cur = canon_dir.parent();
+        }
+    }
+}
+
+const MAX_SYMLINK_HOPS: usize = 40;
+
+fn push_tail(base: &mut PathBuf, tail: &[Component<'_>]) {
+    for comp in tail {
+        if !matches!(comp, Component::CurDir) {
+            base.push(comp.as_os_str());
+        }
+    }
+}
+
+fn canonicalize_best_effort(folder: &Path) -> PathBuf {
+    if folder.as_os_str().is_empty() {
+        return PathBuf::new();
+    }
+    if let Ok(canon) = fs::canonicalize(folder) {
+        return canon;
+    }
+    let anchored = folder
+        .components()
+        .any(|comp| matches!(comp, Component::Prefix(_) | Component::RootDir));
+    let mut current = if anchored {
+        folder.to_path_buf()
+    } else {
+        match fs::canonicalize(".") {
+            Ok(cwd) => cwd.join(folder),
+            Err(_) => folder.to_path_buf(),
+        }
+    };
+    for hop in 0..=MAX_SYMLINK_HOPS {
+        if hop > 0
+            && let Ok(canon) = fs::canonicalize(&current)
+        {
+            return canon;
+        }
+        let comps: Vec<Component<'_>> = current.components().collect();
+        let mut resolved = None;
+        for len in (1..comps.len()).rev() {
+            let prefix: PathBuf = comps[..len].iter().collect();
+            if let Ok(canon) = fs::canonicalize(&prefix) {
+                resolved = Some((len, canon));
+                break;
+            }
+        }
+        let Some((len, mut base)) = resolved else {
+            return current;
+        };
+        if hop < MAX_SYMLINK_HOPS
+            && let Some(Component::Normal(name)) = comps.get(len)
+            && let Ok(target) = fs::read_link(base.join(name))
+        {
+            let mut next = if target.is_absolute() {
+                target
+            } else {
+                base.join(target)
+            };
+            push_tail(&mut next, &comps[len + 1..]);
+            current = next;
+            continue;
+        }
+        push_tail(&mut base, &comps[len..]);
+        return base;
+    }
+    current
+}
+
+fn delete_dir(
+    root: &Path,
+    canon_dir: &Path,
+    entries: fs::ReadDir,
+    site: &str,
+    keep: Option<&Path>,
+    first_error: &mut Option<(PathBuf, std::io::Error)>,
+    layout_candidates: &mut Vec<(PathBuf, PathBuf)>,
+) -> DeleteWalk {
+    let mut failed = 0;
+    let mut removed = false;
+    let mut remaining = false;
+    let mut other_site = false;
+    let mut local_candidates = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else {
+            remaining = true;
+            continue;
+        };
+        let Ok(kind) = entry.file_type() else {
+            remaining = true;
+            continue;
+        };
+        let path = entry.path();
+        if kind.is_dir() {
+            let canon_child = canon_dir.join(entry.file_name());
+            if keep.is_some_and(|kept| canon_child == kept) {
+                remaining = true;
+                continue;
+            }
+            let Ok(child_entries) = fs::read_dir(&path) else {
+                remaining = true;
+                continue;
+            };
+            let child = delete_dir(
+                root,
+                &canon_child,
+                child_entries,
+                site,
+                keep,
+                first_error,
+                &mut local_candidates,
+            );
+            failed += child.failed;
+            if child.removed {
+                removed = true;
+            }
+            if child.other_site {
+                other_site = true;
+            }
+            let relative = path.strip_prefix(root).unwrap_or(&path);
+            let guarded = keep.is_some_and(|kept| kept.starts_with(&canon_child));
+            if child.removed && !child.remaining && !guarded {
+                if let Err(error) = remove_if_empty(&path) {
+                    remaining = true;
+                    warn_empty_dir_removal(root, &path, &error);
+                }
+            } else {
+                remaining = true;
+                if !child.removed
+                    && !child.remaining
+                    && !guarded
+                    && copy_file::is_copy_layout_dir(relative)
+                {
+                    local_candidates.push((path, canon_child));
+                }
+            }
+        } else if kind.is_file() {
+            match classify_file(&path, site) {
+                FileOwner::Ours => match fs::remove_file(&path) {
+                    Ok(()) => removed = true,
+                    Err(error) if error.kind() == ErrorKind::NotFound => {}
+                    Err(error) => {
+                        remaining = true;
+                        failed += 1;
+                        if first_error.is_none() {
+                            *first_error = Some((path, error));
+                        }
+                    }
+                },
+                FileOwner::OtherSite => {
+                    remaining = true;
+                    other_site = true;
+                }
+                FileOwner::Foreign => {
+                    remaining = true;
+                }
+            }
+        } else {
+            remaining = true;
+        }
+    }
+    if !other_site {
+        layout_candidates.extend(local_candidates);
+    }
+    DeleteWalk {
+        failed,
+        removed,
+        remaining,
+        other_site,
+    }
+}
+
 impl CopyFolder for DiskCopyFolder {
+    fn canonical(&self, folder: &Path) -> PathBuf {
+        canonicalize_best_effort(folder)
+    }
+
     fn judge(&self, folder: &Path, site: &str) -> Verdict {
         let mut pending = vec![folder.to_path_buf()];
         let (mut files, mut folders) = (false, false);
@@ -318,14 +552,14 @@ impl CopyFolder for DiskCopyFolder {
                 let Ok(entry) = entry else {
                     return Verdict::Refused;
                 };
-                let path = entry.path();
-                let Ok(kind) = fs::symlink_metadata(&path) else {
+                let Ok(kind) = entry.file_type() else {
                     return Verdict::Refused;
                 };
+                let path = entry.path();
                 if kind.is_dir() {
                     folders = true;
                     pending.push(path);
-                } else if kind.is_file() && (is_ours(&path, site) || is_app_part(&path, site)) {
+                } else if kind.is_file() && is_app_file(&path, site) {
                     files = true;
                 } else {
                     return Verdict::Refused;
@@ -372,6 +606,52 @@ impl CopyFolder for DiskCopyFolder {
                 wrote
             })
             .collect()
+    }
+
+    fn delete_copy(&self, folder: &Path, site: &str, keep: Option<&Path>) -> usize {
+        let meta = match fs::metadata(folder) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == ErrorKind::NotFound => return 0,
+            Err(error) => {
+                tracing::warn!(%error, "the copy folder could not be read for deletion");
+                return 0;
+            }
+        };
+        if !meta.is_dir() {
+            return 0;
+        }
+        let canon_root = self.canonical(folder);
+        let canon_keep = keep.map(|kept| self.canonical(kept));
+        if canon_keep.as_deref() == Some(canon_root.as_path()) {
+            return 0;
+        }
+        let entries = match fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => return 0,
+            Err(error) => {
+                tracing::warn!(%error, "the copy folder could not be read for deletion");
+                return 0;
+            }
+        };
+        let mut first_error = None;
+        let mut layout_candidates = Vec::new();
+        let walk = delete_dir(
+            folder,
+            &canon_root,
+            entries,
+            site,
+            canon_keep.as_deref(),
+            &mut first_error,
+            &mut layout_candidates,
+        );
+        if walk.removed {
+            prune_empty_layout_dirs(folder, layout_candidates, canon_keep.as_deref());
+        }
+        if let Some((path, error)) = first_error {
+            let at = path.strip_prefix(folder).unwrap_or(&path).display();
+            tracing::warn!(%error, failed = walk.failed, path = %at, "files of the copy could not be deleted");
+        }
+        walk.failed
     }
 
     fn home(&self) -> Option<PathBuf> {

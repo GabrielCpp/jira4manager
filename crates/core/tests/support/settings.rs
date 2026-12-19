@@ -24,6 +24,6 @@ pub fn picks(harness: &CoreHarness) -> usize {
     let events = harness.events();
     events
         .iter()
-        .filter(|event| **event == CoreEvent::PickFolder)
+        .filter(|event| matches!(event, CoreEvent::PickFolder { .. }))
         .count()
 }

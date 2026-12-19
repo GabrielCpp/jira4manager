@@ -1,50 +1,24 @@
 #![allow(clippy::unwrap_used)]
 
-use std::io::Write;
-use std::sync::{Arc, Mutex, Once, PoisonError};
+use std::sync::{Mutex, Once, PoisonError};
 use std::time::Duration;
 
 use gpui::{Role, TestAppContext};
 use j4m_core::copy;
+use j4m_core::test_support::LogBuffer;
 use jira_api::JiraError;
 use jira_api::local_jira::{Call, FakeJira};
 use support::{TOKEN, Ui, assert_no_token, assert_toast_clears_at_four_seconds};
-use tracing_subscriber::fmt::MakeWriter;
 
 mod support;
 
 const CASE_3_URL: &str = "https://acme-labs.atlassian.net/browse/CASE-3";
 
-#[derive(Clone, Default)]
-struct Logs(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Logs {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for Logs {
-    type Writer = Logs;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        self.clone()
-    }
-}
-
-fn captured_logs() -> Logs {
+fn captured_logs() -> LogBuffer {
     static INIT: Once = Once::new();
-    static LOGS: Mutex<Option<Logs>> = Mutex::new(None);
+    static LOGS: Mutex<Option<LogBuffer>> = Mutex::new(None);
     INIT.call_once(|| {
-        let logs = Logs::default();
+        let logs = LogBuffer::default();
         let subscriber = tracing_subscriber::fmt()
             .with_max_level(tracing::Level::TRACE)
             .with_writer(logs.clone())
@@ -235,8 +209,7 @@ fn the_token_appears_in_no_label_address_or_log_line(cx: &mut TestAppContext) {
     for url in ui.opened_urls() {
         assert!(!url.contains(TOKEN));
     }
-    let written =
-        String::from_utf8_lossy(&logs.0.lock().unwrap_or_else(PoisonError::into_inner)).to_string();
+    let written = logs.text();
     assert_ne!(written, "");
     assert!(!written.contains(TOKEN));
 }

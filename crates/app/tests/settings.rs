@@ -514,3 +514,271 @@ fn the_picker_is_the_system_dialog_unless_a_pipe_is_named(cx: &mut TestAppContex
     cx.simulate_path_prompt_response(|_| None);
     assert_eq!(cx.foreground_executor().block_test(system), None);
 }
+
+const OTHER: &str = "/home/ana/work/copy";
+const BANNER: &str = "copy-delete-banner";
+
+fn turn_on_in_ui(ui: &mut Ui<'_>) {
+    open(ui);
+    ui.click(SWITCH);
+    answer(ui, Some(NOTES));
+    assert_eq!(ui.node(SWITCH).toggled, Some(true));
+}
+
+#[gpui::test]
+fn turning_off_disables_controls_while_deleting_and_finishes_cleanly(cx: &mut TestAppContext) {
+    let mut ui = signed_in(cx);
+    let row = first_issue(&mut ui);
+    turn_on_in_ui(&mut ui);
+    ui.rig.folder.clear_written();
+    let held = ui.rig.folder.hold_delete();
+
+    ui.click(SWITCH);
+
+    let switch = ui.node(SWITCH);
+    assert_eq!(
+        (switch.toggled, switch.pending, switch.disabled),
+        (Some(false), true, true)
+    );
+    let choose = ui.node(CHOOSE);
+    assert_eq!((choose.pending, choose.disabled), (true, true));
+    assert_eq!(shown(&mut ui), ["settings-nothing-kept"]);
+    assert_eq!(ui.label("settings-folder"), "~/notes/jira");
+    assert!(ui.has(&row));
+
+    let calls = ui.rig.picker.calls();
+    focus_is(&mut ui, SWITCH);
+    ui.activate("space");
+    ui.activate("enter");
+    ui.pointer_click(SWITCH);
+    ui.pointer_click(CHOOSE);
+    assert_eq!(ui.rig.picker.calls(), calls);
+
+    held.release();
+    ui.settle();
+
+    let switch = ui.node(SWITCH);
+    assert_eq!(
+        (switch.toggled, switch.pending, switch.disabled),
+        (Some(false), false, false)
+    );
+    let choose = ui.node(CHOOSE);
+    assert_eq!((choose.pending, choose.disabled), (false, false));
+    assert_eq!(ui.label("settings-folder"), copy::NO_FOLDER);
+    focus_is(&mut ui, SWITCH);
+    assert!(!ui.has(BANNER));
+
+    ui.click(CHOOSE);
+    assert_eq!(ui.rig.picker.calls(), calls + 1);
+    answer(&mut ui, None);
+    assert_eq!(ui.rig.folder.written(), []);
+
+    ui.click(SWITCH);
+    answer(&mut ui, Some(NOTES));
+    ui.rig.folder.clear_written();
+    let held = ui.rig.folder.hold_delete();
+    ui.click(SWITCH);
+    ui.click(&row);
+    assert!(ui.has("pane-title"));
+    assert!(!ui.has("settings-pane"));
+    assert_eq!(ui.rig.folder.written(), []);
+    held.release();
+    ui.settle();
+    assert_eq!(ui.rig.folder.written(), []);
+}
+
+#[gpui::test]
+fn a_failed_deletion_banner_stays_outside_settings_and_clears_on_next_copy_action(
+    cx: &mut TestAppContext,
+) {
+    let mut ui = signed_in(cx);
+    turn_on_in_ui(&mut ui);
+    ui.rig.folder.fail_delete(NOTES, 1);
+
+    ui.click(SWITCH);
+
+    let switch = ui.node(SWITCH);
+    assert_eq!(
+        (switch.toggled, switch.pending, switch.disabled),
+        (Some(false), false, false)
+    );
+    let choose = ui.node(CHOOSE);
+    assert_eq!((choose.pending, choose.disabled), (false, false));
+    assert_eq!(ui.label("settings-folder"), copy::NO_FOLDER);
+    assert_eq!(shown(&mut ui), ["settings-nothing-kept"]);
+
+    let banner = ui.node(BANNER);
+    assert_eq!(banner.role, Role::Alert);
+    assert_eq!(banner.live, Some(Live::Assertive));
+    assert!(banner.focus.is_none());
+    assert!(banner.handler.is_none());
+    let header = ui.bounds("header");
+    let banner_bounds = ui.bounds(BANNER);
+    let pane_bounds = ui.bounds("settings-pane");
+    assert!(
+        banner_bounds.top() >= header.bottom() && banner_bounds.right() <= pane_bounds.left(),
+        "copy-delete-banner {banner_bounds:?} must sit below header {header:?} and outside settings-pane {pane_bounds:?}"
+    );
+    assert_eq!(
+        ui.label(BANNER),
+        "1 file of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder."
+    );
+    focus_is(&mut ui, SWITCH);
+
+    ui.click("settings-close");
+    assert!(!ui.has("settings-pane"));
+    assert!(ui.has(BANNER));
+
+    ui.show_epics("CASE");
+    assert!(ui.has(BANNER));
+
+    ui.resize(700., 700.);
+    assert!(ui.has(BANNER));
+    ui.resize(1200., 800.);
+    assert!(ui.has(BANNER));
+
+    open(&mut ui);
+    ui.click(SWITCH);
+    answer(&mut ui, Some(NOTES));
+    assert!(!ui.has(BANNER));
+
+    ui.rig.folder.fail_delete(NOTES, 3);
+    ui.click(CHOOSE);
+    answer(&mut ui, Some(OTHER));
+    assert_eq!(
+        ui.label(BANNER),
+        "3 files of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder."
+    );
+    let held = ui.rig.folder.hold_delete();
+    ui.click(CHOOSE);
+    answer(&mut ui, Some("/home/ana/work/third"));
+    assert!(!ui.has(BANNER));
+    held.release();
+    ui.settle();
+}
+
+#[gpui::test]
+fn choosing_a_folder_while_on_cancels_refuses_and_moves_cleanly(cx: &mut TestAppContext) {
+    let mut ui = signed_in(cx);
+    turn_on_in_ui(&mut ui);
+
+    ui.click(CHOOSE);
+    let switch = ui.node(SWITCH);
+    assert_eq!(
+        (switch.toggled, switch.pending, switch.disabled),
+        (Some(true), true, false)
+    );
+    assert_eq!(shown(&mut ui), ["settings-holds", "settings-not-encrypted"]);
+    assert_eq!(ui.label("settings-folder"), "~/notes/jira");
+    answer(&mut ui, None);
+    assert_eq!(
+        (ui.node(SWITCH).toggled, ui.node(SWITCH).pending),
+        (Some(true), false)
+    );
+    focus_is(&mut ui, CHOOSE);
+
+    ui.rig.folder.refuse("/home/ana/work/artifacts");
+    ui.click(CHOOSE);
+    answer(&mut ui, Some("/home/ana/work/artifacts"));
+    assert_eq!(ui.node(SWITCH).toggled, Some(true));
+    assert_eq!(ui.label("settings-folder"), "~/notes/jira");
+    assert_eq!(
+        shown(&mut ui),
+        [
+            "settings-holds",
+            "settings-not-encrypted",
+            "settings-refused"
+        ]
+    );
+    assert_eq!(ui.node("settings-refused").role, Role::Alert);
+    assert_eq!(ui.node("settings-refused").live, Some(Live::Assertive));
+    assert_eq!(
+        ui.label("settings-refused"),
+        "Pick an empty folder. ~/work/artifacts holds files the app did not write."
+    );
+    assert!(
+        ui.bounds("settings-refused").top() >= ui.bounds("settings-not-encrypted").bottom(),
+        "settings-refused must sit below settings-not-encrypted"
+    );
+    focus_is(&mut ui, CHOOSE);
+
+    let judged_before = ui.rig.folder.judged().len();
+    ui.click(CHOOSE);
+    assert!(!ui.has("settings-refused"));
+    answer(&mut ui, Some(NOTES));
+    assert_eq!(ui.node(SWITCH).toggled, Some(true));
+    assert_eq!(ui.label("settings-folder"), "~/notes/jira");
+    assert_eq!(ui.rig.folder.judged().len(), judged_before);
+    assert_eq!(ui.rig.folder.deleted(), []);
+    focus_is(&mut ui, CHOOSE);
+
+    ui.rig.folder.fail_delete(NOTES, 3);
+    let held = ui.rig.folder.hold_delete();
+    ui.click(CHOOSE);
+    answer(&mut ui, Some(OTHER));
+
+    let switch = ui.node(SWITCH);
+    assert_eq!(
+        (switch.toggled, switch.pending, switch.disabled),
+        (Some(true), false, false)
+    );
+    let choose = ui.node(CHOOSE);
+    assert_eq!((choose.pending, choose.disabled), (false, false));
+    assert_eq!(ui.label("settings-folder"), "~/work/copy");
+    assert_eq!(shown(&mut ui), ["settings-holds", "settings-not-encrypted"]);
+    focus_is(&mut ui, CHOOSE);
+
+    held.release();
+    ui.settle();
+    assert_eq!(ui.node(SWITCH).toggled, Some(true));
+    assert_eq!(ui.label("settings-folder"), "~/work/copy");
+    assert_eq!(
+        ui.label(BANNER),
+        "3 files of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder."
+    );
+}
+
+#[gpui::test]
+fn closing_settings_mid_deletion_keeps_focus_outside_and_shows_the_banner(cx: &mut TestAppContext) {
+    let mut ui = signed_in(cx);
+    turn_on_in_ui(&mut ui);
+    ui.rig.folder.fail_delete(NOTES, 2);
+    let held = ui.rig.folder.hold_delete();
+
+    ui.click(SWITCH);
+    ui.click("settings-close");
+    assert!(!ui.has("settings-pane"));
+    focus_is(&mut ui, "settings");
+
+    held.release();
+    ui.settle();
+    assert!(!ui.has("settings-pane"));
+    focus_is(&mut ui, "settings");
+    assert_eq!(
+        ui.label(BANNER),
+        "2 files of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder."
+    );
+}
+
+#[gpui::test]
+fn turning_off_and_choosing_a_folder_work_by_keyboard_alone(cx: &mut TestAppContext) {
+    let mut ui = signed_in(cx);
+    open(&mut ui);
+    ui.activate("space");
+    answer(&mut ui, Some(NOTES));
+    focus_is(&mut ui, SWITCH);
+
+    ui.press("tab");
+    focus_is(&mut ui, CHOOSE);
+    ui.activate("enter");
+    answer(&mut ui, Some(OTHER));
+    assert_eq!(ui.label("settings-folder"), "~/work/copy");
+    focus_is(&mut ui, CHOOSE);
+
+    ui.press("shift-tab");
+    focus_is(&mut ui, SWITCH);
+    ui.activate("space");
+    assert_eq!(ui.node(SWITCH).toggled, Some(false));
+    assert_eq!(ui.label("settings-folder"), copy::NO_FOLDER);
+    focus_is(&mut ui, SWITCH);
+}

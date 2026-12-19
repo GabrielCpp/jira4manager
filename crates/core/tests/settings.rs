@@ -44,7 +44,10 @@ fn settings_takes_the_place_of_an_open_epic_and_close_leaves_it_closed() {
     let pane = shown.settings.unwrap();
     assert_eq!(pane.focus.target, SettingsTarget::Keep);
     harness.send(Intent::ChooseFolder);
-    harness.send(Intent::FolderPicked { folder: None });
+    harness.send(Intent::FolderPicked {
+        serial: harness.pick_serial(),
+        folder: None,
+    });
     let answered = settings_pane(&harness).unwrap().focus;
     open_settings(&harness);
     let again = settings_pane(&harness).unwrap().focus;

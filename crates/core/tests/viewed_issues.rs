@@ -10,7 +10,8 @@ use j4m_core::snapshot::{
 };
 use j4m_core::test_support::{
     CoreHarness, backlog_loaded, backlog_open, board_loaded, board_ready, drawn_columns,
-    epics_listed, epics_open, jira_with_open_issues, show_backlog, show_board, show_tab,
+    epics_listed, epics_open, jira_with_open_issues, panic_message, show_backlog, show_board,
+    show_tab,
 };
 use j4m_core::{Intent, copy};
 use jira_api::local_jira::{Call, Ending, FAKE_EPOCH, FakeJira, Held};
@@ -38,6 +39,7 @@ fn on(harness: &CoreHarness) {
     open_settings(harness);
     harness.send(Intent::PressKeepCopy);
     harness.send(Intent::FolderPicked {
+        serial: harness.pick_serial(),
         folder: Some(PathBuf::from(NOTES)),
     });
     harness.settle();
@@ -421,6 +423,7 @@ fn turning_on_with_an_epics_pane_back_writes_its_children_with_no_further_answer
     open_settings(&harness);
     harness.send(Intent::PressKeepCopy);
     harness.send(Intent::FolderPicked {
+        serial: harness.pick_serial(),
         folder: Some(PathBuf::from(NOTES)),
     });
     harness.send(Intent::CloseSettings);
@@ -601,6 +604,7 @@ fn turn_on_held(harness: &CoreHarness, then: impl FnOnce(&CoreHarness)) {
     open_settings(harness);
     harness.send(Intent::PressKeepCopy);
     harness.send(Intent::FolderPicked {
+        serial: harness.pick_serial(),
         folder: Some(PathBuf::from(NOTES)),
     });
     harness.send(Intent::CloseSettings);
@@ -2105,13 +2109,7 @@ fn a_save_is_answered_as_the_pane_it_was_made_in_whatever_is_open_by_then() {
                             Ok(issues) => found
                                 .extend(issues.into_iter().map(|what| format!("{case}: {what}"))),
                             Err(payload) => {
-                                let reason = payload
-                                    .downcast_ref::<&str>()
-                                    .copied()
-                                    .or_else(|| {
-                                        payload.downcast_ref::<String>().map(String::as_str)
-                                    })
-                                    .unwrap_or("non-string panic");
+                                let reason = panic_message(&*payload);
                                 found.push(format!("{case}: panicked: {reason}"));
                             }
                         }

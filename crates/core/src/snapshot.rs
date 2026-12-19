@@ -126,6 +126,7 @@ pub struct MainView {
     pub palette: Option<PaletteView>,
     pub settings: Option<SettingsView>,
     pub settings_return: u64,
+    pub copy_delete_banner: Option<String>,
 }
 
 impl MainView {
@@ -153,6 +154,7 @@ pub struct SettingsFocus {
 pub struct SettingsView {
     pub on: bool,
     pub busy: bool,
+    pub deleting: bool,
     pub folder: String,
     pub write_failed: Option<String>,
     pub refusal: Option<String>,
@@ -1327,6 +1329,7 @@ pub enum Intent {
     PressKeepCopy,
     ChooseFolder,
     FolderPicked {
+        serial: u64,
         folder: Option<std::path::PathBuf>,
     },
     OpenRowEpic {
@@ -1605,7 +1608,7 @@ pub enum CoreEvent {
     OpenUrl(String),
     FocusFilter,
     SwitchTheme,
-    PickFolder,
+    PickFolder { serial: u64 },
 }
 
 #[cfg(test)]

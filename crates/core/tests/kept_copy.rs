@@ -4,12 +4,19 @@ mod support;
 
 #[cfg(unix)]
 use std::ffi::OsString;
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
+use j4m_core::adapters::DiskCopyFolder;
+use j4m_core::config::DebugOverrides;
+use j4m_core::runner::{Core, Ports};
 use j4m_core::snapshot::{Screen, SettingsTarget, SettingsView, ViewKind};
 use j4m_core::test_support::{
-    CoreHarness, TEST_EMAIL, TEST_TOKEN, epics_listed, epics_open, project_open,
+    CoreHarness, FakeConnector, FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig,
+    TEST_EMAIL, TEST_SITE, TEST_TOKEN, epics_listed, epics_open, expect_pick_serial, project_open,
+    settle_core,
 };
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
@@ -41,6 +48,7 @@ fn press(harness: &CoreHarness) {
 
 fn pick(harness: &CoreHarness, folder: Option<&str>) {
     harness.send(Intent::FolderPicked {
+        serial: harness.pick_serial(),
         folder: folder.map(PathBuf::from),
     });
 }
@@ -283,6 +291,7 @@ fn a_folder_whose_name_is_not_text_stays_on_after_a_relaunch() {
     open_settings(&harness);
     press(&harness);
     harness.send(Intent::FolderPicked {
+        serial: harness.pick_serial(),
         folder: Some(folder.clone()),
     });
     assert_eq!(saved_folder(&harness), Some(folder));
@@ -814,4 +823,807 @@ fn the_folder_of_the_copy_is_shown_from_home() {
 
     assert_eq!(settings(&harness).folder, "~");
     assert_eq!(harness.folder.judged()[0].0, Path::new("/home/ana"));
+}
+
+const OTHER: &str = "/home/ana/work/copy";
+
+#[test]
+fn turning_off_enters_deleting_blocks_writes_finishes_cleanly_and_persists_across_relaunch() {
+    let fake = copy_world();
+    let harness = epics(&fake);
+    turn_on(&harness);
+    assert_eq!(picks(&harness), 1);
+    harness.folder.clear_written();
+    let held = harness.folder.hold_delete();
+
+    press(&harness);
+
+    let deleting = settings(&harness);
+    assert_eq!(
+        (deleting.on, deleting.busy, deleting.deleting),
+        (false, false, true)
+    );
+    assert_eq!(deleting.folder, "~/notes/jira");
+    assert_eq!(saved_folder(&harness), None);
+    assert_eq!(main_view(&harness).copy_delete_banner, None);
+
+    press(&harness);
+    harness.send(Intent::ChooseFolder);
+    assert_eq!(picks(&harness), 0);
+    harness.send(Intent::Refresh);
+    harness.settle();
+    assert_eq!(harness.folder.written(), []);
+
+    held.release();
+    harness.settle();
+
+    let after = settings(&harness);
+    assert_eq!(
+        (after.on, after.busy, after.deleting),
+        (false, false, false)
+    );
+    assert_eq!(after.folder, copy::NO_FOLDER);
+    assert_eq!(after.focus.target, SettingsTarget::Keep);
+    assert!(after.focus.serial > deleting.focus.serial);
+    assert_eq!(main_view(&harness).copy_delete_banner, None);
+    assert_eq!(
+        harness.folder.deleted(),
+        vec![(
+            PathBuf::from(NOTES),
+            "https://acme-labs.atlassian.net".to_owned()
+        )]
+    );
+    assert_eq!(harness.folder.delete_kept(), vec![None]);
+
+    harness.send(Intent::ChooseFolder);
+    assert_eq!(picks(&harness), 1);
+    pick(&harness, None);
+
+    let relaunched = harness.relaunch();
+    relaunched.settle_until(|snapshot| matches!(snapshot.screen, Screen::Main(_)));
+    relaunched.settle();
+    open_settings(&relaunched);
+    let pane = settings(&relaunched);
+    assert_eq!((pane.on, pane.deleting), (false, false));
+    assert_eq!(pane.folder, copy::NO_FOLDER);
+    assert_eq!(main_view(&relaunched).copy_delete_banner, None);
+}
+
+#[test]
+fn a_failed_deletion_raises_one_banner_and_clears_on_turn_on_turn_off_move_or_relaunch() {
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 1);
+
+    press(&harness);
+
+    let settled = settings(&harness);
+    assert_eq!(
+        (settled.on, settled.busy, settled.deleting),
+        (false, false, false)
+    );
+    assert_eq!(settled.folder, copy::NO_FOLDER);
+    assert_eq!(settled.focus.target, SettingsTarget::Keep);
+    assert_eq!(
+        main_view(&harness).copy_delete_banner.as_deref(),
+        Some(
+            "1 file of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder."
+        )
+    );
+    harness.send(Intent::CloseSettings);
+    assert!(main_view(&harness).copy_delete_banner.is_some());
+
+    open_settings(&harness);
+    harness.folder.refuse("/home/ana/full");
+    press(&harness);
+    pick(&harness, None);
+    assert!(main_view(&harness).copy_delete_banner.is_some());
+    press(&harness);
+    pick(&harness, Some("/home/ana/full"));
+    assert!(main_view(&harness).copy_delete_banner.is_some());
+
+    press(&harness);
+    pick(&harness, Some(NOTES));
+    assert_eq!(main_view(&harness).copy_delete_banner, None);
+
+    harness.folder.fail_delete(NOTES, 3);
+    press(&harness);
+    assert_eq!(
+        main_view(&harness).copy_delete_banner.as_deref(),
+        Some(
+            "3 files of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder."
+        )
+    );
+
+    let relaunched = harness.relaunch();
+    relaunched.settle_until(|snapshot| matches!(snapshot.screen, Screen::Main(_)));
+    relaunched.settle();
+    assert_eq!(main_view(&relaunched).copy_delete_banner, None);
+
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 2);
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(OTHER));
+    assert!(main_view(&harness).copy_delete_banner.is_some());
+    let held = harness.folder.hold_delete();
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some("/home/ana/work/third"));
+    assert_eq!(main_view(&harness).copy_delete_banner, None);
+    held.release();
+    harness.settle();
+
+    harness.folder.fail_delete("/home/ana/work/third", 2);
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some("/home/ana/work/fourth"));
+    assert!(main_view(&harness).copy_delete_banner.is_some());
+    press(&harness);
+    assert_eq!(main_view(&harness).copy_delete_banner, None);
+}
+
+#[test]
+fn turning_off_clears_existing_refusal_and_write_failure_lines() {
+    let harness = epics(&copy_world());
+    harness.folder.refuse_writes(INDEX);
+    harness.folder.refuse("/home/ana/full");
+    turn_on(&harness);
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some("/home/ana/full"));
+    let before = settings(&harness);
+    assert!(before.write_failed.is_some());
+    assert!(before.refusal.is_some());
+    let held = harness.folder.hold_delete();
+
+    press(&harness);
+
+    let during = settings(&harness);
+    assert_eq!(during.write_failed, None);
+    assert_eq!(during.refusal, None);
+    held.release();
+    harness.settle();
+}
+
+#[test]
+fn choosing_a_folder_while_on_keeps_writing_to_the_old_folder_and_cancels_to_choose() {
+    let fake = copy_world();
+    let harness = epics(&fake);
+    turn_on(&harness);
+    assert_eq!(picks(&harness), 1);
+    harness.folder.clear_written();
+    harness.folder.fail_delete(NOTES, 1);
+
+    harness.send(Intent::ChooseFolder);
+    let waiting = settings(&harness);
+    assert_eq!(
+        (waiting.on, waiting.busy, waiting.deleting),
+        (true, true, false)
+    );
+    assert_eq!(waiting.folder, "~/notes/jira");
+    assert_eq!(picks(&harness), 1);
+
+    press(&harness);
+    harness.send(Intent::ChooseFolder);
+    assert_eq!(picks(&harness), 0);
+    assert_eq!(harness.folder.deleted(), []);
+
+    toggle_done(&harness);
+    harness.settle();
+    let written = harness.folder.written();
+    assert_ne!(written.len(), 0);
+    assert!(written.iter().all(|(folder, _)| folder == Path::new(NOTES)));
+
+    pick(&harness, None);
+
+    let after = settings(&harness);
+    assert_eq!((after.on, after.busy, after.deleting), (true, false, false));
+    assert_eq!(after.folder, "~/notes/jira");
+    assert_eq!(after.focus.target, SettingsTarget::Choose);
+    assert!(after.focus.serial > waiting.focus.serial);
+    assert_eq!(harness.folder.deleted(), []);
+}
+
+#[test]
+fn moving_to_an_accepted_folder_writes_only_an_empty_index_deletes_old_in_background_and_persists()
+{
+    let fake = copy_world();
+    let harness = epics(&fake);
+    turn_on(&harness);
+    assert_eq!(picks(&harness), 1);
+    harness.folder.clear_written();
+    let held = harness.folder.hold_delete();
+
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(OTHER));
+
+    let after = settings(&harness);
+    assert_eq!((after.on, after.busy, after.deleting), (true, false, false));
+    assert_eq!(after.folder, "~/work/copy");
+    assert_eq!(after.focus.target, SettingsTarget::Choose);
+    assert_eq!(saved_folder(&harness).as_deref(), Some(Path::new(OTHER)));
+
+    let written = harness.folder.written();
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].0, Path::new(OTHER));
+    assert_eq!(written[0].1.path, INDEX);
+    assert!(!written[0].1.text.contains("]("));
+
+    harness.folder.clear_written();
+    harness.send(Intent::Refresh);
+    harness.settle();
+    let refreshed = harness.folder.written();
+    assert!(refreshed.len() > 1);
+    assert!(
+        refreshed
+            .iter()
+            .all(|(folder, _)| folder == Path::new(OTHER))
+    );
+
+    held.release();
+    harness.settle();
+    assert_eq!(
+        harness.folder.judged(),
+        [
+            (PathBuf::from(NOTES), TEST_SITE.to_owned()),
+            (PathBuf::from(OTHER), TEST_SITE.to_owned()),
+        ]
+    );
+    assert_eq!(
+        harness.folder.deleted(),
+        [(PathBuf::from(NOTES), TEST_SITE.to_owned())]
+    );
+
+    let relaunched = harness.relaunch();
+    relaunched.settle_until(|snapshot| matches!(snapshot.screen, Screen::Main(_)));
+    relaunched.settle();
+    open_settings(&relaunched);
+    assert_eq!(
+        (
+            settings(&relaunched).on,
+            settings(&relaunched).folder.as_str()
+        ),
+        (true, "~/work/copy")
+    );
+}
+
+#[test]
+fn choosing_the_same_folder_short_circuits_before_judge_and_keeps_copy_state() {
+    let fake = copy_world();
+    let harness = epics(&fake);
+    harness.folder.refuse_writes(INDEX);
+    turn_on(&harness);
+    harness.folder.clear_written();
+    let judged_before = harness.folder.judged().len();
+    harness.folder.refuse(NOTES);
+
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(NOTES));
+
+    let after = settings(&harness);
+    assert_eq!((after.on, after.busy, after.deleting), (true, false, false));
+    assert_eq!(after.folder, "~/notes/jira");
+    assert_eq!(after.refusal, None);
+    assert!(after.write_failed.is_some());
+    assert_eq!(after.focus.target, SettingsTarget::Choose);
+    assert_eq!(harness.folder.judged().len(), judged_before);
+    assert_eq!(harness.folder.deleted(), []);
+    assert_eq!(harness.folder.written(), []);
+}
+
+#[test]
+fn a_failed_deletion_during_move_names_the_old_folder_and_a_refused_move_keeps_the_old_copy() {
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 3);
+
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(OTHER));
+
+    assert!(settings(&harness).on);
+    assert_eq!(settings(&harness).folder, "~/work/copy");
+    assert_eq!(
+        main_view(&harness).copy_delete_banner.as_deref(),
+        Some(
+            "3 files of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder."
+        )
+    );
+
+    harness.folder.refuse("/home/ana/work/artifacts");
+    harness.folder.clear_deleted();
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some("/home/ana/work/artifacts"));
+
+    let refused = settings(&harness);
+    assert_eq!(
+        (refused.on, refused.busy, refused.deleting),
+        (true, false, false)
+    );
+    assert_eq!(refused.folder, "~/work/copy");
+    assert_eq!(
+        refused.refusal.as_deref(),
+        Some("Pick an empty folder. ~/work/artifacts holds files the app did not write.")
+    );
+    assert_eq!(refused.focus.target, SettingsTarget::Choose);
+    assert_eq!(harness.folder.deleted(), []);
+    assert!(main_view(&harness).copy_delete_banner.is_some());
+
+    harness.send(Intent::ChooseFolder);
+    assert_eq!(settings(&harness).refusal, None);
+    pick(&harness, None);
+
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some("/home/ana/work/artifacts"));
+    assert!(settings(&harness).refusal.is_some());
+    harness.send(Intent::CloseSettings);
+    open_settings(&harness);
+    assert_eq!(settings(&harness).refusal, None);
+}
+
+#[test]
+fn a_stale_background_move_deletion_finishing_after_a_later_turn_off_or_move_raises_no_banner() {
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 2);
+    let stale_move = harness.folder.hold_delete();
+
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(OTHER));
+    press(&harness);
+
+    stale_move.release();
+    harness.settle();
+
+    assert_eq!(main_view(&harness).copy_delete_banner, None);
+
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 2);
+    let first_move = harness.folder.hold_delete();
+
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(OTHER));
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some("/home/ana/work/third"));
+
+    first_move.release();
+    harness.settle();
+
+    assert_eq!(main_view(&harness).copy_delete_banner, None);
+}
+
+#[test]
+fn moving_to_an_unwritable_empty_folder_raises_write_failed_for_the_new_folder() {
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    harness.folder.clear_written();
+    harness
+        .folder
+        .refuse_writes_in("/home/ana/read-only", INDEX);
+
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some("/home/ana/read-only"));
+
+    let pane = settings(&harness);
+    assert!(pane.on);
+    assert_eq!(pane.folder, "~/read-only");
+    assert_eq!(
+        pane.write_failed.as_deref(),
+        Some("The copy can't be written to ~/read-only.")
+    );
+    assert_eq!(harness.folder.written(), []);
+    assert_eq!(
+        harness.folder.judged(),
+        [
+            (PathBuf::from(NOTES), TEST_SITE.to_owned()),
+            (PathBuf::from("/home/ana/read-only"), TEST_SITE.to_owned()),
+        ]
+    );
+    assert_eq!(
+        harness.folder.deleted(),
+        [(PathBuf::from(NOTES), TEST_SITE.to_owned())]
+    );
+}
+
+#[test]
+fn signing_out_or_closing_settings_mid_deletion_leaves_no_stuck_deleting_state() {
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 2);
+    let held = harness.folder.hold_delete();
+
+    press(&harness);
+    harness.send(Intent::CloseSettings);
+    held.release();
+    harness.settle();
+
+    assert_eq!(main_view(&harness).settings, None);
+    assert_eq!(
+        main_view(&harness).copy_delete_banner.as_deref(),
+        Some(
+            "2 files of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder."
+        )
+    );
+    open_settings(&harness);
+    assert_eq!(
+        (settings(&harness).on, settings(&harness).deleting),
+        (false, false)
+    );
+
+    press(&harness);
+    pick(&harness, Some(NOTES));
+    let held = harness.folder.hold_delete();
+    press(&harness);
+    harness.send(Intent::SignOut);
+    held.release();
+    harness.settle();
+
+    harness.sign_in();
+    open_settings(&harness);
+    let after_sign_in = settings(&harness);
+    assert_eq!((after_sign_in.on, after_sign_in.deleting), (false, false));
+    assert_eq!(main_view(&harness).copy_delete_banner, None);
+}
+
+#[test]
+fn signing_out_mid_deletion_or_judge_unwinds_state_and_rejects_stale_pick_serial() {
+    let other_site = "https://other-labs.atlassian.net";
+    let harness = CoreHarness::builder()
+        .jira(copy_world())
+        .other_site(other_site, copy_world())
+        .start();
+    harness.sign_in();
+    turn_on(&harness);
+
+    let held = harness.folder.hold_delete();
+    press(&harness);
+    harness.send(Intent::SignOut);
+    harness.send(Intent::SignIn {
+        site: other_site.to_owned(),
+        email: TEST_EMAIL.to_owned(),
+        token: TEST_TOKEN.to_owned(),
+    });
+    open_settings(&harness);
+    let pane = settings(&harness);
+    assert_eq!((pane.on, pane.busy, pane.deleting), (false, false, false));
+    held.release();
+    harness.settle();
+
+    let held_judge = harness.folder.hold_judge();
+    press(&harness);
+    let live_serial = harness.pick_serial();
+    harness.send(Intent::FolderPicked {
+        serial: live_serial.wrapping_add(99),
+        folder: Some(PathBuf::from(OTHER)),
+    });
+    assert_eq!(
+        (settings(&harness).on, settings(&harness).busy),
+        (false, true)
+    );
+    harness.send(Intent::FolderPicked {
+        serial: live_serial,
+        folder: Some(PathBuf::from(NOTES)),
+    });
+    harness.send(Intent::SignOut);
+    harness.sign_in();
+    open_settings(&harness);
+    let _ = picks(&harness);
+    press(&harness);
+    assert_eq!(picks(&harness), 1);
+    let after_judge_serial = harness.pick_serial();
+    assert_ne!(after_judge_serial, live_serial);
+    held_judge.release();
+    harness.settle();
+    harness.send(Intent::FolderPicked {
+        serial: after_judge_serial,
+        folder: Some(PathBuf::from(NOTES)),
+    });
+    assert_eq!(
+        (settings(&harness).on, settings(&harness).folder.as_str()),
+        (true, "~/notes/jira")
+    );
+}
+
+#[test]
+fn choosing_a_canonical_alias_short_circuits_and_moving_to_a_subfolder_guards_it_from_deletion() {
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    harness.folder.clear_written();
+    let judged_before = harness.folder.judged().len();
+    let alias = "/home/ana/notes-link";
+    harness.folder.alias(alias, NOTES);
+    harness.folder.refuse(alias);
+
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(alias));
+
+    let after = settings(&harness);
+    assert_eq!((after.on, after.busy, after.deleting), (true, false, false));
+    assert_eq!(after.folder, "~/notes/jira");
+    assert_eq!(after.refusal, None);
+    assert_eq!(after.focus.target, SettingsTarget::Choose);
+    assert_eq!(harness.folder.judged().len(), judged_before);
+    assert_eq!(harness.folder.deleted(), []);
+    assert_eq!(harness.folder.written(), []);
+
+    let nested = "/home/ana/notes/jira/sub";
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(nested));
+
+    assert_eq!(settings(&harness).folder, "~/notes/jira/sub");
+    assert_eq!(
+        harness.folder.delete_kept(),
+        vec![Some(PathBuf::from(nested))]
+    );
+}
+
+#[test]
+fn a_stale_save_config_cannot_overwrite_a_later_save_sign_in() {
+    let other_site = "https://other-labs.atlassian.net";
+    let harness = CoreHarness::builder()
+        .jira(copy_world())
+        .other_site(other_site, copy_world())
+        .start();
+    harness.sign_in();
+    turn_on(&harness);
+
+    let saves_before = harness.config.saves().len();
+    let held = harness.config.hold_save();
+    press(&harness);
+    assert_eq!(harness.config.held_calls(), 1);
+
+    harness.send(Intent::SignOut);
+    assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
+    harness.send(Intent::SignIn {
+        site: other_site.to_owned(),
+        email: TEST_EMAIL.to_owned(),
+        token: TEST_TOKEN.to_owned(),
+    });
+    assert_eq!(harness.config.held_calls(), 1);
+    assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
+
+    held.release();
+    harness.settle();
+
+    assert!(matches!(harness.snapshot().screen, Screen::Main(_)));
+    assert_eq!(
+        harness.config.current().map(|config| config.site),
+        Some(other_site.to_owned())
+    );
+    let saves = harness.config.saves();
+    let after: Vec<(&str, Option<&Path>, Option<&str>)> = saves[saves_before..]
+        .iter()
+        .map(|config| {
+            (
+                config.site.as_str(),
+                config.copy_folder.as_deref(),
+                config.last_project.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        after,
+        vec![
+            (TEST_SITE, None, Some("CASE")),
+            (other_site, None, None),
+            (other_site, None, Some("CASE")),
+        ]
+    );
+}
+
+#[test]
+fn folder_operations_serialize_per_folder_and_stay_concurrent_across_disjoint_folders() {
+    let fake = copy_world();
+    let harness = epics(&fake);
+    turn_on(&harness);
+
+    let write_hold = harness.folder.hold_write();
+    toggle_done(&harness);
+    assert_eq!(harness.folder.held_calls(), 1);
+
+    press(&harness);
+    let deleting = settings(&harness);
+    assert_eq!((deleting.on, deleting.deleting), (false, true));
+    assert_eq!(harness.folder.deleted(), []);
+
+    write_hold.release();
+    harness.settle();
+    assert!(!settings(&harness).deleting);
+    assert!(!settings(&harness).on);
+    assert_eq!(harness.folder.deleted().len(), 1);
+    assert_eq!(harness.folder.deleted()[0].0, Path::new(NOTES));
+
+    harness.folder.clear_deleted();
+    harness.folder.clear_written();
+    press(&harness);
+    pick(&harness, Some(NOTES));
+    harness.folder.clear_written();
+
+    let delete_hold = harness.folder.hold_delete();
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(OTHER));
+    assert_eq!(settings(&harness).folder, "~/work/copy");
+    assert!(!settings(&harness).busy);
+    assert_eq!(
+        written_paths(&harness),
+        vec![(PathBuf::from(OTHER), INDEX.to_owned())]
+    );
+    assert_eq!(harness.folder.held_calls(), 1);
+
+    let judged_before = harness.folder.judged().len();
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(NOTES));
+    assert_eq!(settings(&harness).folder, "~/work/copy");
+    assert_eq!(harness.folder.judged().len(), judged_before);
+    assert_eq!(harness.folder.deleted(), []);
+
+    delete_hold.release();
+    harness.settle();
+    assert_eq!(harness.folder.deleted().len(), 2);
+    assert_eq!(harness.folder.deleted()[0].0, Path::new(NOTES));
+    assert_eq!(harness.folder.deleted()[1].0, Path::new(OTHER));
+    assert_eq!(harness.folder.judged().len(), judged_before + 1);
+    assert_eq!(settings(&harness).folder, "~/notes/jira");
+    assert!(settings(&harness).on);
+}
+
+fn written_paths(harness: &CoreHarness) -> Vec<(PathBuf, String)> {
+    harness
+        .folder
+        .written()
+        .into_iter()
+        .map(|(folder, file)| (folder, file.path))
+        .collect()
+}
+
+fn assert_held_move_finished(
+    harness: &CoreHarness,
+    judged_before: usize,
+    target: &str,
+    shown: &str,
+) {
+    harness.settle();
+    assert_eq!(harness.folder.judged().len(), judged_before + 1);
+    assert_eq!(
+        harness.folder.judged().last(),
+        Some(&(PathBuf::from(target), TEST_SITE.to_owned()))
+    );
+    assert_eq!(settings(harness).folder, shown);
+    assert_eq!(
+        harness
+            .folder
+            .deleted()
+            .iter()
+            .map(|(folder, _)| folder.as_path())
+            .collect::<Vec<_>>(),
+        vec![Path::new(NOTES), Path::new(OTHER)]
+    );
+}
+
+#[test]
+fn overlapping_folder_commands_serialize_without_head_of_line_blocking_disjoint_folders() {
+    let fake = copy_world();
+    let harness = epics(&fake);
+    turn_on(&harness);
+
+    let delete_hold = harness.folder.hold_delete();
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(OTHER));
+    assert_eq!(settings(&harness).folder, "~/work/copy");
+    assert_eq!(harness.folder.held_calls(), 1);
+
+    let child = "/home/ana/notes/jira/sub";
+    let judged_before = harness.folder.judged().len();
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(child));
+    assert!(harness.waits_only_on(1));
+    assert_eq!(harness.folder.held_calls(), 1);
+    assert_eq!(harness.folder.judged().len(), judged_before);
+    assert_eq!(settings(&harness).folder, "~/work/copy");
+
+    harness.folder.clear_written();
+    toggle_done(&harness);
+    assert!(harness.waits_only_on(1));
+    assert_eq!(harness.folder.held_calls(), 1);
+    assert_eq!(harness.folder.judged().len(), judged_before);
+    let mut written = written_paths(&harness);
+    written.sort();
+    assert_eq!(
+        written,
+        vec![
+            (PathBuf::from(OTHER), "epics/CASE-12/epic.md".to_owned()),
+            (PathBuf::from(OTHER), "epics/CASE-13/epic.md".to_owned()),
+            (PathBuf::from(OTHER), INDEX.to_owned()),
+        ]
+    );
+
+    delete_hold.release();
+    assert_held_move_finished(&harness, judged_before, child, "~/notes/jira/sub");
+}
+
+#[test]
+fn canonical_alias_commands_share_one_folder_lane() {
+    let fake = copy_world();
+    let harness = epics(&fake);
+    let alias = "/home/ana/link";
+    harness.folder.alias(alias, NOTES);
+    turn_on(&harness);
+
+    let delete_hold = harness.folder.hold_delete();
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(OTHER));
+    let judged_before = harness.folder.judged().len();
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(alias));
+    assert!(harness.waits_only_on(1));
+    assert_eq!(harness.folder.held_calls(), 1);
+    assert_eq!(harness.folder.judged().len(), judged_before);
+    assert_eq!(settings(&harness).folder, "~/work/copy");
+
+    delete_hold.release();
+    assert_held_move_finished(&harness, judged_before, alias, "~/link");
+}
+
+#[test]
+fn moving_from_child_epics_folder_to_parent_preserves_new_index_on_disk() {
+    let parent = tempfile::tempdir().unwrap();
+    let child_epics = parent.path().join("epics");
+    fs::create_dir(&child_epics).unwrap();
+    let child_sub = parent.path().join("sub");
+    fs::create_dir(&child_sub).unwrap();
+
+    let handle = Core::start(Ports {
+        connector: Arc::new(FakeConnector::new(copy_world())),
+        credentials: Arc::new(FakeCredentialStore::new(KeychainMode::Works)),
+        config: Arc::new(MemoryConfig::new()),
+        copy_folder: Arc::new(DiskCopyFolder::new()),
+        clock: Arc::new(ManualClock::new()),
+        overrides: DebugOverrides::default(),
+    });
+    let events = handle.events();
+    settle_core(&handle, || 0);
+
+    handle.send(Intent::SignIn {
+        site: TEST_SITE.to_owned(),
+        email: TEST_EMAIL.to_owned(),
+        token: TEST_TOKEN.to_owned(),
+    });
+    settle_core(&handle, || 0);
+    handle.send(Intent::OpenSettings);
+    settle_core(&handle, || 0);
+
+    handle.send(Intent::PressKeepCopy);
+    settle_core(&handle, || 0);
+    let serial = expect_pick_serial(&events);
+    handle.send(Intent::FolderPicked {
+        serial,
+        folder: Some(child_epics.clone()),
+    });
+    settle_core(&handle, || 0);
+    assert!(child_epics.join("epics/index.md").is_file());
+
+    handle.send(Intent::ChooseFolder);
+    settle_core(&handle, || 0);
+    let serial = expect_pick_serial(&events);
+    handle.send(Intent::FolderPicked {
+        serial,
+        folder: Some(parent.path().to_path_buf()),
+    });
+    settle_core(&handle, || 0);
+
+    assert!(
+        parent.path().join("epics/index.md").is_file(),
+        "new epics/index.md in parent must survive moving from parent/epics -> parent"
+    );
+    assert!(!child_epics.join("epics").exists());
+
+    handle.send(Intent::ChooseFolder);
+    settle_core(&handle, || 0);
+    let serial = expect_pick_serial(&events);
+    handle.send(Intent::FolderPicked {
+        serial,
+        folder: Some(child_sub.clone()),
+    });
+    settle_core(&handle, || 0);
+
+    assert!(child_sub.join("epics/index.md").is_file());
+    assert!(!parent.path().join("epics").exists());
 }

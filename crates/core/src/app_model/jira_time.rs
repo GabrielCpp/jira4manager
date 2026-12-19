@@ -395,6 +395,7 @@ fn field_reads(msg: &Msg) -> Option<Reads> {
         | Msg::Boot
         | Msg::FolderJudged { .. }
         | Msg::CopyWritten { .. }
+        | Msg::CopyDeleted { .. }
         | Msg::EpicsRanked { .. }
         | Msg::StoriesRead { .. }
         | Msg::Intent(_)

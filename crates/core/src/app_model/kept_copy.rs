@@ -5,9 +5,10 @@ use jira_api::JiraError;
 
 use super::{AppModel, Cmd, Msg, Place};
 use crate::copy;
-use crate::copy_folder::Verdict;
 use crate::snapshot::{CoreEvent, MessageKind, SettingsTarget};
-use crate::state::kept_copy::{Keeping, KeptCopy, Picked, Step, Story, shown_path};
+use crate::state::kept_copy::{
+    Answer, FolderJudge, Judged, Keeping, KeptCopy, Picked, Step, Story, shown_path,
+};
 
 impl AppModel {
     fn live_epoch(&self) -> Option<u64> {
@@ -15,30 +16,80 @@ impl AppModel {
     }
 
     pub(super) fn ask_for_folder(&mut self, opener: SettingsTarget) -> Vec<Cmd> {
+        self.open_folder_picker(opener, KeptCopy::press)
+    }
+
+    pub(super) fn choose_folder_while_on(&mut self) -> Vec<Cmd> {
+        self.open_folder_picker(SettingsTarget::Choose, KeptCopy::choose_folder)
+    }
+
+    fn open_folder_picker(
+        &mut self,
+        opener: SettingsTarget,
+        begin: fn(&mut KeptCopy, u64, u64) -> bool,
+    ) -> Vec<Cmd> {
         let epoch = self.epoch;
+        let next = self.pick_serial + 1;
         let Some(pane) = &mut self.settings else {
             return Vec::new();
         };
-        if !self.kept_copy.press(epoch) {
+        if !begin(&mut self.kept_copy, epoch, next) {
             return Vec::new();
         }
+        self.pick_serial = next;
         pane.refusal = None;
         pane.asked = Some(opener);
-        vec![Cmd::Notify(CoreEvent::PickFolder)]
+        vec![Cmd::Notify(CoreEvent::PickFolder { serial: next })]
     }
 
-    pub(super) fn folder_picked(&mut self, folder: Option<PathBuf>) -> Vec<Cmd> {
-        match self.kept_copy.picked(self.live_epoch(), folder) {
+    pub(super) fn turn_off_copy(&mut self) -> Vec<Cmd> {
+        if self.settings.is_none() {
+            return Vec::new();
+        }
+        let next = self.delete_serial + 1;
+        let Some((folder, site)) = self.kept_copy.turn_off(next) else {
+            return Vec::new();
+        };
+        self.delete_serial = next;
+        self.active_delete = Some(next);
+        self.copy_delete_banner = None;
+        if let Some(pane) = &mut self.settings {
+            pane.refusal = None;
+            pane.asked = Some(SettingsTarget::Keep);
+        }
+        let mut cmds = self.save_copy_config();
+        cmds.push(Cmd::DeleteCopy {
+            serial: next,
+            folder,
+            site,
+            keep: None,
+        });
+        cmds
+    }
+
+    pub(super) fn folder_picked(&mut self, serial: u64, folder: Option<PathBuf>) -> Vec<Cmd> {
+        match self.kept_copy.picked(self.live_epoch(), serial, folder) {
             Picked::Judge(folder) => match &self.session {
-                Some(session) => vec![Cmd::JudgeFolder {
-                    epoch: self.epoch,
-                    folder,
-                    site: session.site.as_str().to_owned(),
-                }],
+                Some(session) => {
+                    let current = self
+                        .kept_copy
+                        .keeping()
+                        .map(|keeping| keeping.folder().to_path_buf());
+                    vec![Cmd::JudgeFolder {
+                        epoch: self.epoch,
+                        folder,
+                        site: session.site.as_str().to_owned(),
+                        current,
+                    }]
+                }
                 None => Vec::new(),
             },
             Picked::Cancelled => {
                 self.answer_focus(SettingsTarget::Keep);
+                Vec::new()
+            }
+            Picked::CancelledMove | Picked::SameFolder => {
+                self.answer_focus(SettingsTarget::Choose);
                 Vec::new()
             }
             Picked::Dropped => Vec::new(),
@@ -50,8 +101,8 @@ impl AppModel {
             Msg::FolderJudged {
                 epoch,
                 folder,
-                verdict,
-            } => self.folder_judged(epoch, folder, verdict),
+                outcome,
+            } => self.folder_judged(epoch, folder, outcome),
             Msg::CopyWritten { serial, outcomes } => {
                 let Some(keeping) = self.kept_serial(serial) else {
                     return Vec::new();
@@ -59,6 +110,11 @@ impl AppModel {
                 let steps = keeping.written(&outcomes);
                 self.copy_steps(steps)
             }
+            Msg::CopyDeleted {
+                serial,
+                folder,
+                failed,
+            } => self.copy_deleted(serial, &folder, failed),
             Msg::EpicsRanked {
                 epoch: _,
                 serial,
@@ -72,6 +128,21 @@ impl AppModel {
             } => self.stories_read(serial, answer, result),
             _ => Vec::new(),
         }
+    }
+
+    fn copy_deleted(&mut self, serial: u64, folder: &Path, failed: usize) -> Vec<Cmd> {
+        let settled_turn_off = self.kept_copy.deleted(serial);
+        if self.place == Place::Main && settled_turn_off {
+            self.answer_focus(SettingsTarget::Keep);
+        }
+        if self.place == Place::Main && self.active_delete == Some(serial) {
+            self.active_delete = None;
+            if failed >= 1 {
+                let shown = shown_path(folder, self.home.as_deref());
+                self.copy_delete_banner = Some(copy::copy_not_deleted(failed, &shown));
+            }
+        }
+        Vec::new()
     }
 
     fn kept_serial(&mut self, serial: u64) -> Option<&mut Keeping> {
@@ -143,20 +214,26 @@ impl AppModel {
         cmds
     }
 
-    fn folder_judged(&mut self, epoch: u64, folder: PathBuf, verdict: Verdict) -> Vec<Cmd> {
+    fn folder_judged(&mut self, epoch: u64, folder: PathBuf, outcome: FolderJudge) -> Vec<Cmd> {
         let live = self.live_epoch();
-        if !self.kept_copy.judged(live, epoch, &folder) {
-            return Vec::new();
-        }
-        match verdict {
-            Verdict::Accepted => self.turn_on(folder),
-            Verdict::Refused => {
+        match self.kept_copy.judged(live, epoch, &folder, outcome) {
+            Judged::TurnOn => self.turn_on(folder),
+            Judged::MoveFrom {
+                folder: old_folder,
+                site: old_site,
+            } => self.move_copy(old_folder, old_site, folder),
+            Judged::SameFolder => {
+                self.answer_focus(SettingsTarget::Choose);
+                Vec::new()
+            }
+            Judged::Refused => {
                 if let Some(opener) = self.take_asked() {
                     self.refuse_folder(&folder);
                     self.focus_setting(opener);
                 }
                 Vec::new()
             }
+            Judged::Dropped => Vec::new(),
         }
     }
 
@@ -173,28 +250,76 @@ impl AppModel {
         }
     }
 
-    fn turn_on(&mut self, folder: PathBuf) -> Vec<Cmd> {
-        let Some(session) = &self.session else {
-            return Vec::new();
-        };
-        let site = session.site.as_str().to_owned();
-        self.copy_serial += 1;
-        self.kept_copy = KeptCopy::On(Box::new(Keeping::new(self.copy_serial, folder, site, true)));
-        self.answer_focus(SettingsTarget::Keep);
+    fn save_copy_config(&self) -> Vec<Cmd> {
         let project = self
             .current
             .clone()
             .or_else(|| self.restore_project.clone());
-        let mut cmds: Vec<Cmd> = self
-            .saved_config(project)
+        self.saved_config(project)
             .map(Cmd::SaveConfig)
             .into_iter()
-            .collect();
-        let answer = self.view_answer();
+            .collect()
+    }
+
+    fn start_keeping(
+        &mut self,
+        folder: PathBuf,
+        target: SettingsTarget,
+        answer: Answer,
+        delete_old: Option<(PathBuf, String)>,
+    ) -> Vec<Cmd> {
+        let Some(site) = self
+            .session
+            .as_ref()
+            .map(|session| session.site.as_str().to_owned())
+        else {
+            return Vec::new();
+        };
+        self.copy_delete_banner = None;
+        self.active_delete = None;
+        self.copy_serial += 1;
+        self.kept_copy = KeptCopy::On(Box::new(Keeping::new(
+            self.copy_serial,
+            folder.clone(),
+            site,
+            true,
+        )));
+        self.answer_focus(target);
+        let mut cmds = self.save_copy_config();
+        if let Some((old_folder, old_site)) = delete_old {
+            self.delete_serial += 1;
+            let serial = self.delete_serial;
+            self.active_delete = Some(serial);
+            cmds.push(Cmd::DeleteCopy {
+                serial,
+                folder: old_folder,
+                site: old_site,
+                keep: Some(folder),
+            });
+        }
         if let Some(keeping) = self.kept_copy.keeping_mut() {
             let steps = keeping.shown(answer);
             cmds.extend(self.copy_steps(steps));
         }
         cmds
+    }
+
+    fn turn_on(&mut self, folder: PathBuf) -> Vec<Cmd> {
+        let answer = self.view_answer();
+        self.start_keeping(folder, SettingsTarget::Keep, answer, None)
+    }
+
+    fn move_copy(
+        &mut self,
+        old_folder: PathBuf,
+        old_site: String,
+        new_folder: PathBuf,
+    ) -> Vec<Cmd> {
+        self.start_keeping(
+            new_folder,
+            SettingsTarget::Choose,
+            Answer::default(),
+            Some((old_folder, old_site)),
+        )
     }
 }

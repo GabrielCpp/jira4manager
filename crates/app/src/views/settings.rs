@@ -83,11 +83,15 @@ pub fn render(
             strings::KEPT_COPY,
         ))
         .child(
-            switch_row(SWITCH_ID, strings::KEEP_COPY, view.on, view.busy, cx).on_click(press(
-                handle,
+            switch_row(
                 SWITCH_ID,
-                Intent::PressKeepCopy,
-            )),
+                strings::KEEP_COPY,
+                view.on,
+                view.busy || view.deleting,
+                cx,
+            )
+            .disabled(view.deleting)
+            .on_click(press(handle, SWITCH_ID, Intent::PressKeepCopy)),
         )
         .children(lines(view.on, cx))
         .children(
@@ -106,11 +110,12 @@ pub fn render(
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(button(CHOOSE_ID, strings::CHOOSE_FOLDER).on_click(press(
-                    handle,
-                    CHOOSE_ID,
-                    Intent::ChooseFolder,
-                )))
+                .child(
+                    button(CHOOSE_ID, strings::CHOOSE_FOLDER)
+                        .pending(view.deleting)
+                        .disabled(view.deleting)
+                        .on_click(press(handle, CHOOSE_ID, Intent::ChooseFolder)),
+                )
                 .child(
                     note("settings-folder", Role::Label, &view.folder)
                         .min_w_0()

@@ -1675,6 +1675,14 @@ pub fn copy_not_written(shown: &str) -> String {
     format!("The copy can't be written to {shown}.")
 }
 
+#[must_use]
+pub fn copy_not_deleted(count: usize, folder: &str) -> String {
+    let noun = if count == 1 { "file" } else { "files" };
+    format!(
+        "{count} {noun} of the copy in {folder} couldn't be deleted. Delete them from the folder."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use crate::state::kept_list::Extent;

@@ -3,26 +3,16 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
-use std::thread::yield_now;
-use std::time::{Duration, Instant};
 
 use j4m_core::ports::JiraConnector;
 use j4m_core::snapshot::Screen;
 use j4m_core::test_support::{
     FakeConnector, FakeCredentialStore, GatedClock, KeychainMode, ManualClock, MemoryConfig,
-    MemoryCopyFolder, TEST_EMAIL, TEST_SITE, TEST_TOKEN,
+    MemoryCopyFolder, TEST_EMAIL, TEST_SITE, TEST_TOKEN, wait_until,
 };
 use j4m_core::{Core, CoreHandle, DebugOverrides, Intent, Ports};
 use jira_api::local_jira::FakeJira;
 use jira_api::{Credentials, JiraApi};
-
-fn wait_until(what: &str, reached: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !reached() {
-        assert!(Instant::now() < deadline, "{what}");
-        yield_now();
-    }
-}
 
 fn started(clock: &Arc<GatedClock>) -> CoreHandle {
     started_with(clock, Arc::new(connector()), Arc::new(MemoryConfig::new()))

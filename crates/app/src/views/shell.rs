@@ -63,7 +63,9 @@ use crate::views::{
     board, detail_pane, epic_list, epic_pane, header, issue_list, issue_properties, send, session,
     sidebar,
 };
-use crate::widget::{button, danger_text, note, popover_list_height, region, success_text};
+use crate::widget::{
+    button, danger_text, live_note, note, popover_list_height, region, success_text,
+};
 use crate::{a11y, strings, theme};
 
 const TOAST_BOTTOM: f32 = 18.;
@@ -474,7 +476,9 @@ impl Shell {
                     CoreEvent::OpenUrl(url) => Self::open_url(&this, url, cx).await,
                     CoreEvent::FocusFilter => this.update_in(cx, Shell::focus_filter).is_ok(),
                     CoreEvent::SwitchTheme => this.update(cx, |_, cx| theme::switch(cx)).is_ok(),
-                    CoreEvent::PickFolder => this.update(cx, Shell::pick_folder).is_ok(),
+                    CoreEvent::PickFolder { serial } => this
+                        .update(cx, |shell, cx| shell.pick_folder(serial, cx))
+                        .is_ok(),
                 };
                 if !alive {
                     break;
@@ -484,12 +488,12 @@ impl Shell {
         .detach();
     }
 
-    fn pick_folder(&mut self, cx: &mut Context<Self>) {
+    fn pick_folder(&mut self, serial: u64, cx: &mut Context<Self>) {
         let picked = self.settings.picker.pick(cx);
         let handle = Rc::clone(&self.handle);
         cx.spawn(async move |_, _| {
             let folder = picked.await;
-            handle.send(Intent::FolderPicked { folder });
+            handle.send(Intent::FolderPicked { serial, folder });
         })
         .detach();
     }
@@ -2043,6 +2047,11 @@ impl Shell {
                 &self.handle,
                 cx,
             ))
+            .children(
+                main.copy_delete_banner
+                    .as_deref()
+                    .map(|text| delete_banner(text, cx)),
+            )
             .children(header::tab_row(
                 main.header.as_ref(),
                 &self.handle,
@@ -3114,4 +3123,18 @@ fn people_read_failed(before: &Snapshot, now: &Snapshot) -> bool {
 
 fn in_assignee_group(held: &str) -> bool {
     held == refused_filter::RETRY_ID || held.starts_with(assignee_picker::BUTTON_ID)
+}
+
+fn delete_banner(text: &str, cx: &gpui::App) -> impl IntoElement {
+    live_note("copy-delete-banner", Role::Alert, text)
+        .w_full()
+        .flex_none()
+        .px_3()
+        .py_2()
+        .bg(cx.theme().secondary)
+        .border_b_1()
+        .border_l_2()
+        .border_color(danger_text(cx))
+        .text_sm()
+        .text_color(cx.theme().foreground)
 }
