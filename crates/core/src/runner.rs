@@ -40,7 +40,7 @@ use crate::state::board::{
 use crate::state::board_query::BoardQuery;
 use crate::state::comment::{CommentGather, CommentList};
 use crate::state::copy_index::RankedList;
-use crate::state::detail_pane::PARENT_ID;
+use crate::state::detail_pane::{DESCRIPTION_ID, PARENT_ID};
 use crate::state::filter::{
     epic_type_ids, is_standard, lacks_levels, levelled_epic_types, levelled_types,
 };
@@ -49,6 +49,7 @@ use crate::state::groups::StatusBook;
 use crate::state::issue_filter::IssueFilter;
 use crate::state::issue_list::{Appended, IssueList};
 use crate::state::issue_values::{self, OfferedValue};
+use crate::state::kept_copy::Story;
 use crate::state::paged_list::PageAnswer;
 use crate::state::pick_list::{PickAnswer, PickWhat, epic_picks, label_picks, people_picks};
 use crate::state::read_list::ReadAnswer;
@@ -663,10 +664,7 @@ impl Executor {
         Ok(ranks)
     }
 
-    async fn read_stories(
-        &self,
-        keys: Vec<String>,
-    ) -> Result<HashMap<String, Option<String>>, JiraError> {
+    async fn read_stories(&self, keys: Vec<String>) -> Result<HashMap<String, Story>, JiraError> {
         let api = self.api()?;
         let mut stories = HashMap::new();
         for chunk in keys.chunks(STORY_READ_KEYS) {
@@ -680,8 +678,11 @@ impl Executor {
                     .await?;
                 let (rows, next) = token_page(page);
                 for row in rows {
-                    let epic = row.fields.parent.map(|parent| parent.key);
-                    stories.insert(row.key, epic);
+                    let story = Story {
+                        updated: row.fields.updated,
+                        epic: row.fields.parent.map(|parent| parent.key),
+                    };
+                    stories.insert(row.key, story);
                 }
                 match next {
                     Some(next) => token = Some(next),
@@ -870,7 +871,12 @@ impl Executor {
                 field,
                 save,
             } => {
-                let result = self.read_back(&key, &field).await;
+                let asked: &[&str] = if field == PARENT_ID {
+                    &[PARENT_ID, DESCRIPTION_ID]
+                } else {
+                    &[&field]
+                };
+                let result = self.read_back(&key, asked).await;
                 self.send(Msg::PropertyRead {
                     epoch,
                     key,
@@ -880,7 +886,7 @@ impl Executor {
                 });
             }
             Cmd::ReadContent { epoch, key, field } => {
-                let result = self.read_back(&key, &field).await;
+                let result = self.read_back(&key, &[&field]).await;
                 self.send(Msg::ContentRead {
                     epoch,
                     key,
@@ -1560,7 +1566,7 @@ impl Executor {
                 self.send(Msg::ParentCleared { epoch, key, result });
             }
             Cmd::ReadRemoval { epoch, key } => {
-                let result = self.read_back(&key, PARENT_ID).await;
+                let result = self.read_back(&key, &[PARENT_ID]).await;
                 self.send(Msg::RemovalRead { epoch, key, result });
             }
             Cmd::ReadMembership { epoch, key } => {
@@ -1943,9 +1949,9 @@ impl Executor {
         self.search_all(api, &query, Backoff::Growing).await
     }
 
-    async fn read_back(&self, key: &str, field: &str) -> Result<IssueContent, JiraError> {
+    async fn read_back(&self, key: &str, fields: &[&str]) -> Result<IssueContent, JiraError> {
         let api = self.api()?;
-        self.with_wait(Backoff::Growing, || api.read_content(key, field))
+        self.with_wait(Backoff::Growing, || api.read_content(key, fields))
             .await
     }
 

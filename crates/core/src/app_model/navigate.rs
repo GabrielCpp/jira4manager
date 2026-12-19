@@ -20,6 +20,20 @@ pub(super) enum LineShown {
     OnOpenPane,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct SaveStart {
+    at: u64,
+    as_epic: bool,
+}
+
+pub(super) fn typed_epic(row: &IssueRow) -> Option<bool> {
+    row.fields
+        .issuetype
+        .as_ref()
+        .filter(|kind| kind.hierarchy_level.is_some())
+        .map(is_epic_type)
+}
+
 impl AppModel {
     pub(super) fn clear_detail(&mut self) -> Vec<Cmd> {
         let mut cmds = Vec::new();
@@ -291,8 +305,23 @@ impl AppModel {
     }
 
     pub(super) fn restart_save(&mut self, key: &str, field: &str) {
-        let started = self.next_generation();
-        self.save_starts.insert(SaveKey::new(key, field), started);
+        let as_epic = if self.pane_on(key).is_some() {
+            self.pane_shows(key)
+        } else {
+            self.is_epic(key)
+        };
+        self.record_save_start(key, field, as_epic);
+    }
+
+    pub(super) fn restart_card_save(&mut self, key: &str) {
+        let as_epic = self.is_epic(key);
+        self.record_save_start(key, STATUS_ID, as_epic);
+    }
+
+    fn record_save_start(&mut self, key: &str, field: &str, as_epic: bool) {
+        let at = self.next_generation();
+        self.save_starts
+            .insert(SaveKey::new(key, field), SaveStart { at, as_epic });
         self.left.restart(key, field);
         if let Some(pane) = self.pane_on(key) {
             pane.failures.retain(|failure| failure.field != field);
@@ -335,38 +364,48 @@ impl AppModel {
     }
 
     pub(super) fn is_epic(&self, key: &str) -> bool {
-        self.opened_epics.contains(key)
-            || self
-                .epic_memories
-                .values()
-                .any(|memory| memory.held_row(key).is_some())
+        self.heard_epic(key).unwrap_or_else(|| {
+            self.opened_epics.contains(key)
+                || self
+                    .epic_memories
+                    .values()
+                    .any(|memory| memory.held_row(key).is_some())
+        })
+    }
+
+    fn save_start(&self, key: &str, field: &str) -> Option<SaveStart> {
+        self.save_starts.get(&SaveKey::new(key, field)).copied()
+    }
+
+    pub(super) fn saved_as_epic(&self, key: &str, field: &str) -> bool {
+        self.save_start(key, field)
+            .is_some_and(|start| start.as_epic)
     }
 
     pub(super) fn is_epic_row(&self, row: &IssueRow) -> bool {
-        self.is_epic(&row.key) || row.fields.issuetype.as_ref().is_some_and(is_epic_type)
+        self.heard_epic(&row.key)
+            .or_else(|| typed_epic(row))
+            .unwrap_or_else(|| {
+                self.is_epic(&row.key) || row.fields.issuetype.as_ref().is_some_and(is_epic_type)
+            })
     }
 
     pub(super) fn write_confirmed(&mut self, key: &str, field: &str, updated: i64) -> Vec<Cmd> {
         if let Some(pane) = self.pane_on(key) {
             pane.updated = Some(updated);
         }
-        if !self.is_epic(key) {
+        let Some(start) = self.save_start(key, field).filter(|start| start.as_epic) else {
             return Vec::new();
-        }
-        let started = self
-            .save_starts
-            .get(&SaveKey::new(key, field))
-            .copied()
-            .unwrap_or_default();
+        };
         if let Some(pane) = self.pane_on(key) {
-            pane.failures.retain(|failure| failure.at > started);
+            pane.failures.retain(|failure| failure.at > start.at);
         }
-        self.left.forget_before(key, started);
-        timer(self.messages.dismiss_about(key, started))
+        self.left.forget_before(key, start.at);
+        timer(self.messages.dismiss_about(key, start.at))
     }
 
     pub(super) fn reread_epics_after(&mut self, key: &str, field: &str) -> Vec<Cmd> {
-        if self.is_epic(key) {
+        if self.saved_as_epic(key, field) && self.is_epic(key) {
             return Vec::new();
         }
         let mut cmds = if field == STATUS_ID || field == PARENT_ID {

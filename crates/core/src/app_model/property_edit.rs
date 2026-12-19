@@ -7,7 +7,7 @@ use super::{AppModel, Cmd, PickOwner, Place};
 use crate::copy::{self, Messages, OtherFields};
 use crate::snapshot::{Intent, LineKind, ListView, PropertyControl, ValueStyle};
 use crate::state::content_edit::SaveKey;
-use crate::state::detail_pane::{Loaded, Pane, ReadState};
+use crate::state::detail_pane::{Loaded, PARENT_ID, Pane, ReadState};
 use crate::state::field_kind::{FieldKind, is_assignee};
 use crate::state::field_value::Held;
 use crate::state::in_flight::Sent;
@@ -316,6 +316,10 @@ impl AppModel {
         else {
             return Vec::new();
         };
+        let picked = row.pick.as_ref().map(|pick| pick.token.as_str());
+        let unchanged = field.kind == FieldKind::Parent
+            && field.held.picked().first().map(|pick| pick.token.as_str()) == picked
+            && !self.parent_write_unread(&pane.key);
         let key = pane.key.clone();
         let follow = row.followed().to_owned();
         if let Some(pane) = self.pane.as_mut() {
@@ -326,6 +330,9 @@ impl AppModel {
                 Some(PaneControl::List(_) | PaneControl::Input(_) | PaneControl::Sprint(_))
                 | None => pane.control = None,
             }
+        }
+        if unchanged {
+            return Vec::new();
         }
         self.begin_property_save(&key, field, change)
     }
@@ -523,6 +530,9 @@ impl AppModel {
     }
 
     pub(super) fn settle_pane_value(&mut self, key: &str, id: &str, value: Value, confirmed: bool) {
+        if id == PARENT_ID {
+            self.note_parent_write(key, confirmed);
+        }
         if let Some(pane) = self.pane_on(key) {
             match &mut pane.read {
                 ReadState::Done(loaded) => loaded.set_value(id, value),

@@ -317,8 +317,8 @@ impl JiraApi for Queued {
         self.inner.read_summary(key).await
     }
 
-    async fn read_content(&self, key: &str, field_id: &str) -> Result<IssueContent, JiraError> {
+    async fn read_content(&self, key: &str, fields: &[&str]) -> Result<IssueContent, JiraError> {
         let _turn = self.turn().await;
-        self.inner.read_content(key, field_id).await
+        self.inner.read_content(key, fields).await
     }
 }

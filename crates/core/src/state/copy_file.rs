@@ -9,6 +9,15 @@ use crate::state::navigation::project_of;
 
 const SOURCE: &str = "jira";
 pub const INDEX: &str = "epics/index.md";
+pub const STORY_FILE: &str = "story.md";
+pub const RECORD_FILE: &str = "record.md";
+pub const EPIC_FILE: &str = "epic.md";
+pub const EPICS: &str = "epics";
+pub const STORIES: &str = "stories";
+const EPIC_FOLDERS: &[Option<&str>] = &[Some(EPICS)];
+const STORY_FOLDERS: &[Option<&str>] = &[Some(EPICS), None, Some(STORIES)];
+const RECORD_FOLDERS: &[Option<&str>] = &[Some("backlogs"), None, None];
+pub const ISSUE_FOLDERS: [&[Option<&str>]; 3] = [EPIC_FOLDERS, STORY_FOLDERS, RECORD_FOLDERS];
 
 #[must_use]
 pub fn same_site(first: &str, second: &str) -> bool {
@@ -20,6 +29,16 @@ fn names_a_folder(key: &str) -> bool {
         && key
             .chars()
             .all(|held| held.is_alphanumeric() || held == '-' || held == '_')
+}
+
+fn path_in(levels: &[Option<&str>], open: &[&str], key: &str, file: &str) -> String {
+    let mut open = open.iter().copied();
+    let mut names: Vec<&str> = levels
+        .iter()
+        .filter_map(|level| level.or_else(|| open.next()))
+        .collect();
+    names.extend([key, file]);
+    names.join("/")
 }
 
 fn quoted(text: &str) -> String {
@@ -78,20 +97,29 @@ pub fn issue_file(
         return None;
     }
     let fields = &row.fields;
-    let (path, kind) = match home {
-        Home::Epic => (format!("epics/{key}/epic.md"), "epic"),
+    let (path, kind, issue) = match home {
+        Home::Epic => (
+            path_in(EPIC_FOLDERS, &[], key, EPIC_FILE),
+            "epic",
+            Some(key),
+        ),
         Home::Story { epic } => {
             if !names_a_folder(epic) {
                 return None;
             }
-            (format!("epics/{epic}/stories/{key}/story.md"), "story")
+            (
+                path_in(STORY_FOLDERS, &[epic.as_str()], key, STORY_FILE),
+                "story",
+                Some(key),
+            )
         }
         Home::Record => {
             let project = project_of(key).filter(|project| names_a_folder(project))?;
             let slug = type_slug(fields.issuetype.as_ref().map(|kind| kind.name.as_str()));
             (
-                format!("backlogs/{project}/{slug}/{key}/record.md"),
+                path_in(RECORD_FOLDERS, &[project, slug.as_str()], key, RECORD_FILE),
                 "record",
+                Some(key),
             )
         }
     };
@@ -105,7 +133,8 @@ pub fn issue_file(
     if let Some(description) = description.filter(|text| !text.trim().is_empty()) {
         let _ = write!(text, "\n{}\n", description.trim_end());
     }
-    Some(CopyFile { path, text })
+    let issue = issue.map(str::to_owned);
+    Some(CopyFile { path, text, issue })
 }
 
 #[must_use]
@@ -117,11 +146,12 @@ pub fn index_file(lines: &[IndexLine], site: &str) -> CopyFile {
             .replace('\\', "\\\\")
             .replace('[', "\\[")
             .replace(']', "\\]");
-        let _ = writeln!(text, "- [{label}]({key}/epic.md)");
+        let _ = writeln!(text, "- [{label}]({key}/{EPIC_FILE})");
     }
     CopyFile {
         path: INDEX.to_owned(),
         text,
+        issue: None,
     }
 }
 
@@ -295,6 +325,20 @@ mod tests {
         ] {
             assert_eq!(type_slug(name), slug, "{name:?}");
         }
+    }
+
+    #[test]
+    fn every_issue_file_names_its_issue_and_the_index_names_none() {
+        let child = row("CASE-5", "Child");
+        let of = |home| issue_file(&child, &home, None, SITE).unwrap().issue;
+        let story = Home::Story {
+            epic: "CASE-1".to_owned(),
+        };
+
+        assert_eq!(of(story), Some("CASE-5".to_owned()));
+        assert_eq!(of(Home::Record), Some("CASE-5".to_owned()));
+        assert_eq!(of(Home::Epic), Some("CASE-5".to_owned()));
+        assert_eq!(index_file(&[], SITE).issue, None);
     }
 
     #[test]

@@ -419,7 +419,7 @@ fn the_sandbox_clears_a_parent_with_a_null_parent_field() {
         );
         let parent_of = || {
             let read = runtime
-                .block_on(api.read_content(&child, "parent"))
+                .block_on(api.read_content(&child, &["parent"]))
                 .unwrap();
             read.fields
                 .get("parent")

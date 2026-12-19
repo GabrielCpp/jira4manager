@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use jira_api::IssueRow;
 
-use super::jira_time::detail_row;
+use super::jira_time::{Refile, detail_row};
 use super::membership::moved_as_read;
 use super::{AppModel, Cmd, Msg, NewRow};
 use crate::snapshot::{Intent, ListId, ViewKind};
@@ -101,7 +101,7 @@ impl AppModel {
         }
     }
 
-    pub(super) fn hand_after(&mut self, handing: Option<Handing>, heard: &[String]) -> Vec<Cmd> {
+    pub(super) fn hand_after(&mut self, handing: Option<Handing>, heard: &[Refile]) -> Vec<Cmd> {
         let (handed, epics_view) =
             handing.map_or_else(|| (Vec::new(), false), |handing| self.handed(handing));
         let mut shown = self.refiled(heard, &handed);
@@ -155,7 +155,14 @@ impl AppModel {
                     .shown_rows([&*row], None)
                     .into_iter()
                     .map(|shown| Shown {
-                        kin: if open_epic { Kin::OpenEpic } else { shown.kin },
+                        kin: match shown.kin {
+                            Kin::Epic if open_epic => Kin::OpenEpic,
+                            Kin::Epic
+                            | Kin::OpenEpic
+                            | Kin::Of(_)
+                            | Kin::SubTask(_)
+                            | Kin::Alone => shown.kin,
+                        },
                         description: description.clone(),
                         ..shown
                     });
@@ -164,18 +171,21 @@ impl AppModel {
         }
     }
 
-    fn refiled(&self, heard: &[String], handed: &[Shown]) -> Vec<Shown> {
+    fn refiled(&self, heard: &[Refile], handed: &[Shown]) -> Vec<Shown> {
         let Some(keeping) = self.kept_copy.keeping() else {
             return Vec::new();
         };
         heard
             .iter()
-            .filter(|key| handed.iter().all(|shown| shown.row.key != **key))
-            .filter_map(|key| {
+            .filter(|read| handed.iter().all(|shown| shown.row.key != read.key))
+            .filter_map(|Refile { key, described }| {
                 let held = keeping.held(key)?;
                 let row = self.filed(&held.row)?;
                 let kin = match &held.kin {
-                    Kin::Of(_) | Kin::SubTask(_) | Kin::Alone if self.parent_read(key) => {
+                    Kin::Epic | Kin::OpenEpic if self.is_epic_row(&row) => held.kin.clone(),
+                    Kin::Of(_) | Kin::SubTask(_) | Kin::Alone | Kin::Epic | Kin::OpenEpic
+                        if self.parent_read(key) =>
+                    {
                         self.kin_of(&row, None)
                     }
                     Kin::Of(_) | Kin::SubTask(_) | Kin::Alone | Kin::Epic | Kin::OpenEpic => {
@@ -183,9 +193,13 @@ impl AppModel {
                     }
                 };
                 Some(Shown {
+                    parent_as_of: self.parent_read_at(key),
                     row,
                     kin,
-                    description: self.filed_description(key).and_then(description_text),
+                    description: self
+                        .filed_description(key)
+                        .filter(|_| *described)
+                        .and_then(description_text),
                 })
             })
             .collect()
@@ -283,6 +297,7 @@ impl AppModel {
                 let filed = self.filed(row)?;
                 let kin = self.kin_of(&filed, list);
                 Some(Shown {
+                    parent_as_of: self.parent_read_at(&filed.key),
                     row: filed,
                     kin,
                     description: None,
@@ -292,7 +307,7 @@ impl AppModel {
     }
 
     fn kin_of(&self, row: &IssueRow, list: Option<ListId>) -> Kin {
-        if matches!(list, Some(ListId::Epics(_))) || self.is_epic_row(row) {
+        if self.is_epic_row(row) {
             return Kin::Epic;
         }
         let parent = row.fields.parent.as_ref().map(|parent| parent.key.clone());

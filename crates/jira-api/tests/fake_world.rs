@@ -3239,7 +3239,7 @@ async fn the_content_read_answers_the_field_and_updated_and_is_recorded_with_its
     let document = descriptions::document("criteria").unwrap();
     scenario::with_rich_field(&fake, "CASE-2", &criteria, &document);
 
-    let read = fake.read_content("CASE-2", &criteria).await.unwrap();
+    let read = fake.read_content("CASE-2", &[&criteria]).await.unwrap();
 
     assert_eq!(read.key, "CASE-2");
     assert_eq!(read.fields[&criteria], document);

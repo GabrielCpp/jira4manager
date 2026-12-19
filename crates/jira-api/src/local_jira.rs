@@ -1242,9 +1242,10 @@ impl JiraApi for FakeJira {
         .await
     }
 
-    async fn read_content(&self, key: &str, field_id: &str) -> Result<IssueContent, JiraError> {
-        self.typed(Call::ReadContent, key, field_id, |w| {
-            w.read_issue(key, Some(&format!("{field_id},updated")), None)
+    async fn read_content(&self, key: &str, fields: &[&str]) -> Result<IssueContent, JiraError> {
+        let fields = fields.join(",");
+        self.typed(Call::ReadContent, key, &fields, |w| {
+            w.read_issue(key, Some(&format!("{fields},updated")), None)
         })
         .await
     }

@@ -516,7 +516,7 @@ pub trait JiraApi: Send + Sync {
     async fn run_transition(&self, key: &str, transition_id: &str) -> Result<(), JiraError>;
     async fn edit_issue(&self, key: &str, edit: &IssueEdit) -> Result<(), JiraError>;
     async fn read_summary(&self, key: &str) -> Result<IssueSummary, JiraError>;
-    async fn read_content(&self, key: &str, field_id: &str) -> Result<IssueContent, JiraError>;
+    async fn read_content(&self, key: &str, fields: &[&str]) -> Result<IssueContent, JiraError>;
 }
 
 #[cfg(test)]

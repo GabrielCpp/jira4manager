@@ -43,7 +43,7 @@ use crate::state::issue_list::{
     ASSIGNEE_ID, IssueList, IssuesLoad, PRIORITY_ID, ProjectMemory, RowPatch, RowValue,
 };
 use crate::state::issue_values::{IssueValues, OfferedValue};
-use crate::state::kept_copy::{Keeping, KeptCopy};
+use crate::state::kept_copy::{Keeping, KeptCopy, Story};
 use crate::state::left_saves::LeftSaves;
 use crate::state::membership::ParentMove;
 use crate::state::message::{Messages as Toasts, Timer, Toast};
@@ -66,7 +66,7 @@ use crate::state::title_save::{Kept, TitleSave};
 use crate::state::value_filters::Pill;
 use crate::state::when::Zone;
 use jira_time::Heard;
-use navigate::LineShown;
+use navigate::{LineShown, SaveStart};
 
 const STATUS_ID: &str = "status";
 
@@ -143,7 +143,7 @@ pub enum Msg {
         epoch: u64,
         serial: u64,
         answer: u64,
-        result: Result<HashMap<String, Option<String>>, JiraError>,
+        result: Result<HashMap<String, Story>, JiraError>,
     },
     Intent(Intent),
     ConfigLoaded(Result<Option<Config>, ConfigError>),
@@ -1117,9 +1117,10 @@ pub struct AppModel {
     title_saves: InFlight<TitleSave>,
     kept: HashMap<String, Vec<Kept>>,
     jira_reads: HashMap<String, Heard>,
+    unread_parents: HashMap<String, Option<i64>>,
     clock: u64,
     opened_epics: HashSet<String>,
-    save_starts: HashMap<SaveKey, u64>,
+    save_starts: HashMap<SaveKey, SaveStart>,
     title_revision: u64,
     content_saves: InFlight<ContentSave, SaveKey>,
     editor_revision: u64,
@@ -1200,6 +1201,7 @@ impl AppModel {
             title_saves: InFlight::default(),
             kept: HashMap::new(),
             jira_reads: HashMap::new(),
+            unread_parents: HashMap::new(),
             clock: 0,
             opened_epics: HashSet::new(),
             save_starts: HashMap::new(),
@@ -1602,6 +1604,7 @@ impl AppModel {
         self.child_focus = None;
         self.kept.clear();
         self.jira_reads.clear();
+        self.unread_parents.clear();
         self.opened_epics.clear();
         self.save_starts.clear();
         self.left.clear();
@@ -2407,6 +2410,10 @@ impl AppModel {
             let text = copy::epic_screen_fields(key, &offered.status.name, &blocking);
             return self.post(Toast::finish(text, key));
         }
+        if self.changes.contains(key) {
+            return Vec::new();
+        }
+        self.restart_save(key, STATUS_ID);
         self.send_transition(key, offered)
     }
 
@@ -2418,7 +2425,6 @@ impl AppModel {
         if !self.changes.begin(key, change) {
             return Vec::new();
         }
-        self.restart_save(key, STATUS_ID);
         vec![Cmd::RunTransition {
             epoch: self.epoch,
             key: key.to_string(),
@@ -2441,7 +2447,7 @@ impl AppModel {
         match result {
             Ok(()) => vec![Cmd::ReadStatus { epoch, key }],
             Err(error) => {
-                let epic = self.is_epic(&key);
+                let epic = self.saved_as_epic(&key, STATUS_ID);
                 let change = self.changes.end(&key);
                 self.refused_save(
                     &key,
@@ -2544,7 +2550,7 @@ impl AppModel {
         let mut cmds = self.reread_epics_after(key, STATUS_ID);
         match result {
             Err(error) => {
-                if let Some(change) = change.filter(|_| self.is_epic(key)) {
+                if let Some(change) = change.filter(|_| self.saved_as_epic(key, STATUS_ID)) {
                     cmds.extend(self.status_confirmed(key, change.chosen, self.now));
                 }
                 cmds.extend(self.toast(copy::unconfirmed(key, &error), MessageKind::Failure));

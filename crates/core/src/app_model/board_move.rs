@@ -110,6 +110,7 @@ impl AppModel {
                 run: Some(id),
             };
             if self.card_moves.begin(key.as_str(), moving) {
+                self.restart_card_save(&key);
                 started.push(key);
             }
         }

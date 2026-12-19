@@ -3,9 +3,11 @@ use jira_api::{
 };
 use serde_json::{Map, Value};
 
+use super::navigate::typed_epic;
 use super::{AppModel, Msg, NewRow};
 use crate::snapshot::ListId;
 use crate::state::detail_pane::{DESCRIPTION_ID, PARENT_ID, UPDATED_ID};
+use crate::state::filter::is_epic_type;
 use crate::state::issue_list::read_as;
 use crate::state::membership::read_parent;
 
@@ -61,8 +63,16 @@ pub(super) struct Heard {
     summary: Held<String>,
     status: Held<Status>,
     issuetype: Held<IssueType>,
+    typed_epic: Held<bool>,
+    listed_epic: Held<()>,
     parent: Held<Option<ParentRef>>,
     description: Held<Option<Value>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Refile {
+    pub(super) key: String,
+    pub(super) described: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +84,8 @@ struct Told {
     summary: Option<String>,
     status: Option<Status>,
     issuetype: Option<IssueType>,
+    typed_epic: Option<bool>,
+    listed_epic: Option<()>,
     parent: Option<Carried<ParentRef>>,
     description: Option<Carried<Value>>,
 }
@@ -91,10 +103,16 @@ impl Told {
         self
     }
 
+    fn listed_as_epic(mut self) -> Self {
+        self.listed_epic = Some(());
+        self
+    }
+
     fn row(row: &IssueRow, parent: Option<Carried<ParentRef>>) -> Self {
         Self {
             status: Some(row.fields.status.clone()),
             issuetype: row.fields.issuetype.clone(),
+            typed_epic: typed_epic(row),
             parent,
             ..Self::at(&row.fields.updated).titled(&row.fields.summary)
         }
@@ -110,6 +128,8 @@ impl Heard {
         self.summary.hear(told.summary, at);
         self.status.hear(told.status, at);
         self.issuetype.hear(told.issuetype, at);
+        self.typed_epic.hear(told.typed_epic, at);
+        self.listed_epic.hear(told.listed_epic, at);
         self.parent
             .hear(told.parent.map(|Carried(parent)| parent), at);
         self.description
@@ -119,6 +139,14 @@ impl Heard {
                 millis: time,
                 text: told.updated,
             });
+        }
+    }
+
+    fn epic(&self) -> Option<bool> {
+        match (&self.typed_epic.0, &self.listed_epic.0) {
+            (Some(typed), Some(listed)) if listed.at.time > typed.at.time => Some(true),
+            (Some(typed), _) => Some(typed.value),
+            (None, listed) => listed.as_ref().map(|_| true),
         }
     }
 
@@ -139,6 +167,9 @@ impl Heard {
         if let Some(issuetype) = self.issuetype.value() {
             fields.issuetype = Some(issuetype.clone());
         }
+        if self.epic() == Some(true) {
+            fields.issuetype.take_if(|kind| !is_epic_type(kind));
+        }
         if let Some(parent) = self.parent.value() {
             fields.parent.clone_from(parent);
         }
@@ -153,7 +184,7 @@ impl Heard {
 }
 
 impl AppModel {
-    pub(super) fn learn_jira_reads(&mut self, msg: &Msg, asked: u64) -> Vec<String> {
+    pub(super) fn learn_jira_reads(&mut self, msg: &Msg, asked: u64) -> Vec<Refile> {
         let mut refiles = Vec::new();
         let Some(Reads {
             epoch,
@@ -167,12 +198,16 @@ impl AppModel {
             return refiles;
         }
         for (answered, told) in read {
+            let described = told.description.is_some();
             self.jira_reads
                 .entry(answered.clone())
                 .or_default()
                 .hear(told, asked);
             match filing {
-                Filing::Refiles => refiles.push(answered),
+                Filing::Refiles => refiles.push(Refile {
+                    key: answered,
+                    described,
+                }),
                 Filing::WaitsForTheOpen => {}
             }
         }
@@ -183,14 +218,35 @@ impl AppModel {
         self.jira_reads.get(&row.key)?.onto(row)
     }
 
+    pub(super) fn heard_epic(&self, key: &str) -> Option<bool> {
+        self.jira_reads.get(key)?.epic()
+    }
+
     pub(super) fn filed_description(&self, key: &str) -> Option<&Value> {
         self.jira_reads.get(key)?.description()
     }
 
-    pub(super) fn parent_read(&self, key: &str) -> bool {
-        self.jira_reads
+    pub(super) fn note_parent_write(&mut self, key: &str, confirmed: bool) {
+        if confirmed {
+            self.unread_parents.remove(key);
+        } else {
+            let read_at = self.parent_read_at(key);
+            self.unread_parents.insert(key.to_owned(), read_at);
+        }
+    }
+
+    pub(super) fn parent_write_unread(&self, key: &str) -> bool {
+        self.unread_parents
             .get(key)
-            .is_some_and(|heard| heard.parent.value().is_some())
+            .is_some_and(|read_at| *read_at == self.parent_read_at(key))
+    }
+
+    pub(super) fn parent_read(&self, key: &str) -> bool {
+        self.parent_read_at(key).is_some()
+    }
+
+    pub(super) fn parent_read_at(&self, key: &str) -> Option<i64> {
+        self.jira_reads.get(key)?.parent.time()
     }
 
     fn listed_under(&self, project: &str, list: ListId) -> Option<ParentRef> {
@@ -271,16 +327,16 @@ impl AppModel {
 fn page_heard(list: ListId, under: Option<&ParentRef>, rows: &[IssueRow]) -> Vec<(String, Told)> {
     rows.iter()
         .map(|row| {
-            let parent = match list {
-                ListId::Epics(_) => None,
-                ListId::Children => under.map(|under| Carried(Some(under.clone()))),
+            let told = match list {
+                ListId::Epics(_) => Told::row(row, None).listed_as_epic(),
+                ListId::Children => Told::row(row, under.map(|under| Carried(Some(under.clone())))),
                 ListId::Issues(_)
                 | ListId::Board
                 | ListId::Section(_)
                 | ListId::KanbanBacklog
-                | ListId::AddExisting => Some(Carried(row.fields.parent.clone())),
+                | ListId::AddExisting => Told::row(row, Some(Carried(row.fields.parent.clone()))),
             };
-            (row.key.clone(), Told::row(row, parent))
+            (row.key.clone(), told)
         })
         .collect()
 }
@@ -431,4 +487,33 @@ fn asked_row(row: &IssueRow) -> (String, Told) {
 
 fn updated_in(fields: &Map<String, Value>) -> Option<&str> {
     fields.get(UPDATED_ID).and_then(Value::as_str)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typed(updated: &str, epic: bool) -> Told {
+        Told {
+            typed_epic: Some(epic),
+            ..Told::at(updated)
+        }
+    }
+
+    #[test]
+    fn a_listing_at_the_time_of_a_typed_answer_leaves_the_kind_the_answer_named() {
+        let first = "2026-01-01T00:00:00.000+0000";
+        let later = "2026-01-01T00:00:01.000+0000";
+        let mut heard = Heard::default();
+
+        heard.hear(typed(first, false), 1);
+        heard.hear(Told::at(first).listed_as_epic(), 2);
+        assert_eq!(heard.epic(), Some(false));
+
+        heard.hear(Told::at(later).listed_as_epic(), 3);
+        assert_eq!(heard.epic(), Some(true));
+
+        heard.hear(typed(later, false), 4);
+        assert_eq!(heard.epic(), Some(false));
+    }
 }

@@ -525,7 +525,7 @@ fn no_epic_removes_the_chip_at_once_and_sends_a_null_parent_field(cx: &mut TestA
 
     assert_eq!(
         reads(&ui, Call::ReadContent),
-        [(KEY.to_owned(), "parent".to_owned())]
+        [(KEY.to_owned(), "parent,description".to_owned())]
     );
     assert_eq!(shown(&mut ui, "parent"), "Epic: None");
     assert_no_epic_chips(&mut ui);

@@ -81,6 +81,10 @@ impl CopyIndex {
         }
     }
 
+    pub fn forget(&mut self, key: &str) {
+        self.entries.retain(|entry| entry.key != key);
+    }
+
     pub fn epics_view_answered(&mut self) {
         self.version += 1;
         self.due = true;

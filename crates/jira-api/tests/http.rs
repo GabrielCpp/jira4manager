@@ -887,7 +887,7 @@ async fn the_read_after_a_clear_asks_parent_and_updated() {
         .await;
 
     let read = client_for(&server)
-        .read_content("CASE-3", "parent")
+        .read_content("CASE-3", &["parent"])
         .await
         .unwrap();
 
@@ -1683,7 +1683,7 @@ async fn every_call_never_shows_the_token_or_the_basic_value() {
     let field_refused = jira.edit_issue("CASE-3", &content).await.unwrap_err();
     let field_unreached = nowhere.edit_issue("CASE-3", &content).await.unwrap_err();
     let unread = jira
-        .read_content("CASE-3", "description")
+        .read_content("CASE-3", &["description"])
         .await
         .unwrap_err();
     let keys = ["CASE-3".to_owned()];
@@ -2667,6 +2667,28 @@ async fn a_content_edit_puts_the_one_field_as_a_document_or_null() {
 }
 
 #[tokio::test]
+async fn read_content_asks_for_every_field_named_and_updated() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/rest/api/3/issue/CASE-3"))
+        .and(query_param("fields", "parent,description,updated"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "key": "CASE-3",
+            "fields": {"parent": null, "description": null, "updated": "t"}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let read = client_for(&server)
+        .read_content("CASE-3", &["parent", "description"])
+        .await
+        .unwrap();
+
+    assert_eq!(read.fields["updated"], "t");
+}
+
+#[tokio::test]
 async fn read_content_asks_for_the_field_and_updated_and_needs_a_fields_object() {
     let server = MockServer::start().await;
     for body in [
@@ -2684,8 +2706,8 @@ async fn read_content_asks_for_the_field_and_updated_and_needs_a_fields_object()
     }
     let jira = client_for(&server);
 
-    let full = jira.read_content("CASE-3", "description").await.unwrap();
-    let bare = jira.read_content("CASE-3", "description").await;
+    let full = jira.read_content("CASE-3", &["description"]).await.unwrap();
+    let bare = jira.read_content("CASE-3", &["description"]).await;
 
     assert_eq!(full.fields["description"], Value::Null);
     assert_eq!(full.fields["updated"], "t");
@@ -2702,7 +2724,7 @@ async fn read_content_a_429_is_sent_once_and_returned_with_its_wait() {
         .await;
 
     let error = client_for(&server)
-        .read_content("CASE-3", "description")
+        .read_content("CASE-3", &["description"])
         .await
         .unwrap_err();
 

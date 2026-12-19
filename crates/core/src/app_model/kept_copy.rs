@@ -7,7 +7,7 @@ use super::{AppModel, Cmd, Msg, Place};
 use crate::copy;
 use crate::copy_folder::Verdict;
 use crate::snapshot::{CoreEvent, MessageKind, SettingsTarget};
-use crate::state::kept_copy::{Keeping, KeptCopy, Picked, Step, shown_path};
+use crate::state::kept_copy::{Keeping, KeptCopy, Picked, Step, Story, shown_path};
 
 impl AppModel {
     fn live_epoch(&self) -> Option<u64> {
@@ -96,7 +96,7 @@ impl AppModel {
         &mut self,
         serial: u64,
         answer: u64,
-        result: Result<HashMap<String, Option<String>>, JiraError>,
+        result: Result<HashMap<String, Story>, JiraError>,
     ) -> Vec<Cmd> {
         let Some(keeping) = self.kept_serial(serial) else {
             return Vec::new();

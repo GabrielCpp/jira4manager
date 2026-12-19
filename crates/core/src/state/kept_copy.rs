@@ -101,6 +101,7 @@ impl KeptCopy {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Filed {
+    path: String,
     updated: String,
     title: String,
     status: String,
@@ -117,10 +118,17 @@ pub enum Kin {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Story {
+    pub updated: String,
+    pub epic: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
     pub row: IssueRow,
     pub kin: Kin,
     pub description: Option<String>,
+    pub parent_as_of: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -164,6 +172,7 @@ pub struct Keeping {
     folder: PathBuf,
     site: String,
     written: HashMap<String, Filed>,
+    placed: HashMap<String, String>,
     latest: HashMap<String, Shown>,
     changed_at: HashMap<String, u64>,
     stories: HashMap<String, (u64, Option<String>)>,
@@ -176,10 +185,8 @@ pub struct Keeping {
     index_refused: bool,
 }
 
-fn later(given: &str, held: &str) -> bool {
-    parse_jira_millis(given)
-        .zip(parse_jira_millis(held))
-        .is_some_and(|(given, held)| given > held)
+fn later(given: Option<i64>, held: Option<i64>) -> bool {
+    given.zip(held).is_some_and(|(given, held)| given > held)
 }
 
 fn same_time(given: &str, held: &str) -> bool {
@@ -197,6 +204,7 @@ impl Keeping {
             folder,
             site,
             written: HashMap::new(),
+            placed: HashMap::new(),
             latest: HashMap::new(),
             changed_at: HashMap::new(),
             stories: HashMap::new(),
@@ -250,7 +258,7 @@ impl Keeping {
     pub fn stories_read(
         &mut self,
         answer: u64,
-        found: Option<HashMap<String, Option<String>>>,
+        found: Option<HashMap<String, Story>>,
     ) -> Vec<Step> {
         if let Some(waiting) = self
             .queue
@@ -283,7 +291,8 @@ impl Keeping {
             }
             waiting.phase = Phase::Ready { left_out };
         }
-        for (parent, epic) in found.into_iter().flatten() {
+        for (parent, read) in found.into_iter().flatten() {
+            let epic = self.epic_of_story(&parent, read);
             if self
                 .stories
                 .get(&parent)
@@ -358,12 +367,15 @@ impl Keeping {
         for shown in &answer.shown {
             self.remember(shown);
             let key = shown.row.key.as_str();
-            match &shown.kin {
+            let kin = self.latest.get(key).map_or(&shown.kin, |held| &held.kin);
+            match kin {
                 Kin::Of(epic) => {
+                    self.index.forget(key);
                     self.stories
                         .insert(key.to_owned(), (self.asked, Some(epic.clone())));
                 }
                 Kin::Alone => {
+                    self.index.forget(key);
                     self.stories.insert(key.to_owned(), (self.asked, None));
                 }
                 Kin::Epic => {
@@ -377,7 +389,7 @@ impl Keeping {
                         .note_epic(key, &fields.summary, answer.epics_view);
                 }
                 Kin::OpenEpic => self.index.retitle(key, &shown.row.fields.summary),
-                Kin::SubTask(_) => {}
+                Kin::SubTask(_) => self.index.forget(key),
             }
         }
         if answer.epics_view && !answer.shown.is_empty() {
@@ -389,7 +401,7 @@ impl Keeping {
         let mut latest = shown.clone();
         if let Some(held) = self.latest.get(&latest.row.key) {
             let (held_at, given_at) = (&held.row.fields.updated, &latest.row.fields.updated);
-            if later(held_at, given_at) {
+            if later(parse_jira_millis(held_at), parse_jira_millis(given_at)) {
                 return;
             }
             if !described(&latest) && same_time(held_at, given_at) {
@@ -413,14 +425,30 @@ impl Keeping {
             .filter_map(|shown| self.latest.get(&shown.row.key))
     }
 
-    fn due(&self, shown: &Shown) -> bool {
+    fn due(&self, shown: &Shown, path: &str) -> bool {
         let fields = &shown.row.fields;
         self.written.get(&shown.row.key).is_none_or(|filed| {
-            filed.title != fields.summary
+            filed.path != path
+                || filed.title != fields.summary
                 || filed.status != fields.status.name
                 || !same_time(&fields.updated, &filed.updated)
                 || (described(shown) && filed.description != shown.description)
         })
+    }
+
+    fn epic_of_story(&self, story: &str, read: Story) -> Option<String> {
+        let Some(held) = self.latest.get(story) else {
+            return read.epic;
+        };
+        let held_at = held
+            .parent_as_of
+            .or_else(|| parse_jira_millis(&held.row.fields.updated));
+        let read_later = later(parse_jira_millis(&read.updated), held_at);
+        match &held.kin {
+            Kin::Of(epic) if !read_later => Some(epic.clone()),
+            Kin::Alone if !read_later => None,
+            Kin::Of(_) | Kin::Alone | Kin::Epic | Kin::OpenEpic | Kin::SubTask(_) => read.epic,
+        }
     }
 
     fn stories_to_read(&self, answer: &Answer) -> Vec<String> {
@@ -434,7 +462,6 @@ impl Keeping {
             if let Kin::SubTask(parent) = &shown.kin
                 && !placed.contains(parent.as_str())
                 && !parents.contains(parent)
-                && self.due(shown)
             {
                 parents.push(parent.clone());
             }
@@ -511,15 +538,27 @@ impl Keeping {
         (read >= changed).then_some(epic)
     }
 
-    fn batch(&self, waiting: &Waiting) -> (Vec<CopyFile>, Vec<Item>) {
+    fn brought(&self, waiting: &Waiting, held: &Shown) -> bool {
+        std::iter::once(waiting)
+            .chain(&self.queue)
+            .flat_map(|waiting| &waiting.answer.shown)
+            .any(|given| {
+                given.row.key == held.row.key
+                    && described(given)
+                    && same_time(&given.row.fields.updated, &held.row.fields.updated)
+            })
+    }
+
+    fn batch(&mut self, waiting: &Waiting) -> (Vec<CopyFile>, Vec<Item>) {
         let Phase::Ready { left_out } = &waiting.phase else {
             return (Vec::new(), Vec::new());
         };
         let (mut files, mut items) = (Vec::new(), Vec::new());
         let mut seen = HashSet::new();
-        for shown in self.latest_of(&waiting.answer) {
+        let held: Vec<Shown> = self.latest_of(&waiting.answer).cloned().collect();
+        for mut shown in held {
             let key = shown.row.key.as_str();
-            if left_out.contains(key) || !seen.insert(key) || !self.due(shown) {
+            if left_out.contains(key) || !seen.insert(key.to_owned()) {
                 continue;
             }
             let home = match &shown.kin {
@@ -532,21 +571,39 @@ impl Keeping {
                 },
                 Kin::Alone => Home::Record,
             };
-            let Some(file) =
+            let Some(mut file) =
                 issue_file(&shown.row, &home, shown.description.as_deref(), &self.site)
             else {
                 continue;
             };
-            files.push(file);
+            let moved = self
+                .placed
+                .insert(key.to_owned(), file.path.clone())
+                .is_some_and(|path| path != file.path);
+            if moved && described(&shown) && !self.brought(waiting, &shown) {
+                shown.description = None;
+                if let Some(latest) = self.latest.get_mut(key) {
+                    latest.description = None;
+                }
+                let Some(bare) = issue_file(&shown.row, &home, None, &self.site) else {
+                    continue;
+                };
+                file = bare;
+            }
+            if !self.due(&shown, &file.path) {
+                continue;
+            }
             items.push(Item::Issue {
                 key: shown.row.key.clone(),
                 filed: Filed {
+                    path: file.path.clone(),
                     updated: shown.row.fields.updated.clone(),
                     title: shown.row.fields.summary.clone(),
                     status: shown.row.fields.status.name.clone(),
-                    description: shown.description.clone().filter(|_| described(shown)),
+                    description: shown.description.clone().filter(|_| described(&shown)),
                 },
             });
+            files.push(file);
         }
         (files, items)
     }
@@ -598,6 +655,7 @@ mod tests {
             row: row(key, updated),
             kin: Kin::Of(epic.to_owned()),
             description: None,
+            parent_as_of: None,
         }
     }
 
@@ -610,6 +668,7 @@ mod tests {
             row,
             kin: Kin::Epic,
             description: None,
+            parent_as_of: None,
         }
     }
 
@@ -618,6 +677,7 @@ mod tests {
             row: row(key, "1"),
             kin: Kin::SubTask(parent.to_owned()),
             description: None,
+            parent_as_of: None,
         }
     }
 
@@ -804,7 +864,7 @@ mod tests {
         keeping.written(&all_written(1));
         keeping.written(&all_written(1));
 
-        let late = HashMap::from([("CASE-5".to_owned(), Some("CASE-1".to_owned()))]);
+        let late = HashMap::from([("CASE-5".to_owned(), searched("1", Some("CASE-1")))]);
         let next = keeping.stories_read(1, Some(late));
 
         assert_eq!(paths(&next)[0], ["epics/CASE-9/stories/CASE-7/story.md"]);
@@ -812,7 +872,7 @@ mod tests {
 
     #[test]
     fn a_waiting_answer_leaves_a_newer_sub_task_to_the_story_read_after_it() {
-        let under = |epic: &str| HashMap::from([("CASE-5".to_owned(), Some(epic.to_owned()))]);
+        let under = |epic: &str| HashMap::from([("CASE-5".to_owned(), searched("1", Some(epic)))]);
         let mut keeping = keeping(false);
         keeping.shown(answer(vec![of("CASE-2", "CASE-9", "1")]));
         keeping.shown(answer(vec![sub("CASE-7", "CASE-5")]));
@@ -837,7 +897,7 @@ mod tests {
 
     #[test]
     fn a_story_read_overtaken_by_a_later_one_leaves_the_parent_under_its_epic() {
-        let under = |epic: &str| HashMap::from([("CASE-5".to_owned(), Some(epic.to_owned()))]);
+        let under = |epic: &str| HashMap::from([("CASE-5".to_owned(), searched("1", Some(epic)))]);
         let mut keeping = keeping(false);
         keeping.shown(answer(vec![sub("CASE-7", "CASE-5")]));
         keeping.shown(answer(vec![sub("CASE-8", "CASE-5")]));
@@ -926,7 +986,7 @@ mod tests {
             1,
             Some(HashMap::from([(
                 "CASE-2".to_owned(),
-                Some("CASE-8".to_owned()),
+                searched("1", Some("CASE-8")),
             )])),
         );
 
@@ -944,7 +1004,10 @@ mod tests {
         let mut keeping = keeping(false);
         keeping.shown(answer(vec![sub("CASE-5", "CASE-2")]));
 
-        let read = keeping.stories_read(1, Some(HashMap::from([("CASE-2".to_owned(), None)])));
+        let read = keeping.stories_read(
+            1,
+            Some(HashMap::from([("CASE-2".to_owned(), searched("1", None))])),
+        );
 
         assert_eq!(paths(&read), [["backlogs/CASE/task/CASE-5/record.md"]]);
     }
@@ -994,7 +1057,7 @@ mod tests {
         let story = |epic: &str| {
             Some(HashMap::from([(
                 "CASE-2".to_owned(),
-                Some(epic.to_owned()),
+                searched("1", Some(epic)),
             )]))
         };
         keeping.shown(answer(vec![sub("CASE-5", "CASE-2")]));
@@ -1034,7 +1097,7 @@ mod tests {
         keeping.shown(answer(vec![sub("CASE-5", "CASE-2")]));
         keeping.shown(answer(vec![sub("CASE-5", "CASE-2")]));
 
-        let found = HashMap::from([("CASE-2".to_owned(), Some("CASE-8".to_owned()))]);
+        let found = HashMap::from([("CASE-2".to_owned(), searched("1", Some("CASE-8")))]);
         let read = keeping.stories_read(1, Some(found));
 
         assert_eq!(paths(&read), [["epics/CASE-8/stories/CASE-5/story.md"]]);
@@ -1052,7 +1115,7 @@ mod tests {
             1,
             Some(HashMap::from([(
                 "CASE-3".to_owned(),
-                Some("CASE-8".to_owned()),
+                searched("1", Some("CASE-8")),
             )])),
         );
 
@@ -1174,6 +1237,41 @@ mod tests {
     }
 
     #[test]
+    fn an_epic_that_became_another_kind_leaves_the_index_at_its_next_write() {
+        for kin in [
+            Kin::Of("CASE-2".to_owned()),
+            Kin::Alone,
+            Kin::SubTask("CASE-7".to_owned()),
+        ] {
+            let mut keeping = keeping(false);
+            keeping.shown(answer(vec![epic("CASE-1"), epic("CASE-2")]));
+            keeping.written(&all_written(2));
+            keeping.ranked(Some(Vec::new()));
+            keeping.written(&all_written(1));
+            let became = Shown {
+                row: row("CASE-1", "2"),
+                kin: kin.clone(),
+                description: None,
+                parent_as_of: None,
+            };
+
+            let mut moved = keeping.shown(answer(vec![became]));
+            moved.extend(keeping.written(&all_written(1)));
+
+            assert!(!text_of(&moved).contains("](CASE-"), "{kin:?}");
+
+            let mut later = keeping.shown(answer(vec![epic("CASE-3")]));
+            later.extend(keeping.written(&all_written(1)));
+            later.extend(keeping.ranked(Some(Vec::new())));
+            let index = text_of(&later);
+
+            assert!(index.contains("](CASE-2/epic.md)"), "{kin:?} {index}");
+            assert!(index.contains("](CASE-3/epic.md)"), "{kin:?} {index}");
+            assert!(!index.contains("](CASE-1/epic.md)"), "{kin:?} {index}");
+        }
+    }
+
+    #[test]
     fn a_missing_outcome_counts_as_refused() {
         let mut keeping = keeping(false);
         keeping.shown(answer(vec![of("CASE-1", "CASE-9", "1")]));
@@ -1191,5 +1289,217 @@ mod tests {
 
         assert_eq!(copy.picked(Some(2), Some("/notes".into())), Picked::Dropped);
         assert_eq!(copy, KeptCopy::Off);
+    }
+
+    fn every_text(steps: &[Step]) -> String {
+        steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Write { files } => Some(files),
+                _ => None,
+            })
+            .flatten()
+            .map(|file| file.text.as_str())
+            .collect()
+    }
+
+    fn described_as(mut shown: Shown, words: &str) -> Shown {
+        shown.description = Some(words.to_owned());
+        shown
+    }
+
+    fn alone(key: &str, updated: &str) -> Shown {
+        Shown {
+            row: row(key, updated),
+            kin: Kin::Alone,
+            description: None,
+            parent_as_of: None,
+        }
+    }
+
+    #[test]
+    fn an_answer_with_no_description_moves_a_file_without_the_one_read_earlier() {
+        for moved in [of("CASE-1", "CASE-8", "1"), alone("CASE-1", "1")] {
+            let mut keeping = keeping(false);
+            let opened = described_as(of("CASE-1", "CASE-9", "1"), "Words");
+            settled(&mut keeping, opened);
+
+            let steps = keeping.shown(answer(vec![moved.clone()]));
+
+            assert_ne!(every_text(&steps), "");
+            assert!(!every_text(&steps).contains("Words"), "{steps:?}");
+            keeping.written(&all_written(1));
+            keeping.written(&all_written(1));
+            assert_eq!(settled(&mut keeping, moved), Vec::<Vec<String>>::new());
+        }
+    }
+
+    #[test]
+    fn a_sub_task_moved_with_its_story_leaves_the_description_read_earlier() {
+        let mut keeping = keeping(false);
+        keeping.shown(answer(vec![
+            of("CASE-1", "CASE-9", "1"),
+            described_as(sub("CASE-2", "CASE-1"), "Words"),
+        ]));
+        keeping.written(&all_written(2));
+        keeping.written(&all_written(1));
+
+        let moved = keeping.shown(answer(vec![
+            of("CASE-1", "CASE-8", "2"),
+            sub("CASE-2", "CASE-1"),
+        ]));
+
+        assert!(every_text(&moved).contains("id: CASE-2"), "{moved:?}");
+        assert!(!every_text(&moved).contains("Words"), "{moved:?}");
+    }
+
+    #[test]
+    fn a_move_takes_the_description_of_an_answer_waiting_behind_it() {
+        let mut keeping = keeping(false);
+        settled(
+            &mut keeping,
+            described_as(of("CASE-1", "CASE-9", "1"), "Old words"),
+        );
+        keeping.shown(answer(vec![of("CASE-2", "CASE-9", "1")]));
+        keeping.shown(answer(vec![of("CASE-1", "CASE-8", "1")]));
+        keeping.shown(answer(vec![described_as(
+            of("CASE-1", "CASE-8", "1"),
+            "Old words",
+        )]));
+
+        let moved = keeping.written(&all_written(1));
+
+        assert!(every_text(&moved).contains("Old words"), "{moved:?}");
+    }
+
+    #[test]
+    fn a_refused_move_keeps_the_description_its_answer_brought() {
+        let mut keeping = keeping(false);
+        settled(&mut keeping, of("CASE-1", "CASE-9", "1"));
+        keeping.shown(answer(vec![described_as(
+            of("CASE-1", "CASE-8", "1"),
+            "Words",
+        )]));
+        keeping.written(&[refused("x")]);
+        keeping.written(&all_written(1));
+
+        let retry = keeping.shown(answer(vec![of("CASE-1", "CASE-8", "1")]));
+
+        assert!(every_text(&retry).contains("Words"), "{retry:?}");
+    }
+
+    #[test]
+    fn a_change_of_place_at_a_written_time_is_written_once() {
+        let mut keeping = keeping(false);
+        settled(&mut keeping, of("CASE-1", "CASE-9", "1"));
+
+        let moved = settled(&mut keeping, of("CASE-1", "CASE-8", "1"));
+        let again = settled(&mut keeping, of("CASE-1", "CASE-8", "1"));
+
+        assert_eq!(moved, [["epics/CASE-8/stories/CASE-1/story.md"]]);
+        assert_eq!(again, Vec::<Vec<String>>::new());
+    }
+
+    #[test]
+    fn a_skipped_issue_is_asked_again_and_nothing_is_said() {
+        let mut keeping = keeping(false);
+        keeping.shown(answer(vec![of("CASE-1", "CASE-9", "1")]));
+        keeping.written(&[Ok(Wrote::Skipped)]);
+        assert!(!keeping.write_failed());
+
+        let again = keeping.shown(answer(vec![of("CASE-1", "CASE-9", "1")]));
+
+        assert_eq!(paths(&again), [["epics/CASE-9/stories/CASE-1/story.md"]]);
+    }
+
+    #[test]
+    fn an_older_answer_moves_no_story_and_no_sub_task_back() {
+        let mut keeping = keeping(false);
+        let both = |epic, time| answer(vec![of("CASE-1", epic, time), sub("CASE-2", "CASE-1")]);
+        keeping.shown(both("CASE-8", "3"));
+        keeping.written(&all_written(2));
+        keeping.written(&all_written(1));
+
+        let late = keeping.shown(both("CASE-9", "2"));
+
+        assert_eq!(paths(&late), Vec::<Vec<String>>::new());
+    }
+
+    fn story_of_the_parent(epic: &str) -> HashMap<String, Story> {
+        HashMap::from([("CASE-1".to_owned(), searched("1", Some(epic)))])
+    }
+
+    fn searched(updated: &str, epic: Option<&str>) -> Story {
+        Story {
+            updated: row("CASE-1", updated).fields.updated,
+            epic: epic.map(str::to_owned),
+        }
+    }
+
+    fn parent_read_at(mut shown: Shown, n: &str) -> Shown {
+        shown.parent_as_of = parse_jira_millis(&searched(n, None).updated);
+        shown
+    }
+
+    #[test]
+    fn a_story_read_no_newer_than_the_story_shown_leaves_the_sub_task_where_it_was_shown() {
+        let under_8 = "epics/CASE-8/stories/CASE-2/story.md";
+        let loose = "backlogs/CASE/";
+        for (held, searched_at, expected) in [
+            (of("CASE-1", "CASE-8", "2"), "1", under_8),
+            (of("CASE-1", "CASE-8", "2"), "2", under_8),
+            (alone("CASE-1", "2"), "1", loose),
+            (alone("CASE-1", "2"), "2", loose),
+            (
+                of("CASE-1", "CASE-8", "2"),
+                "3",
+                "epics/CASE-9/stories/CASE-2/story.md",
+            ),
+            (
+                parent_read_at(of("CASE-1", "CASE-8", "4"), "2"),
+                "2",
+                under_8,
+            ),
+            (
+                parent_read_at(of("CASE-1", "CASE-8", "4"), "2"),
+                "3",
+                "epics/CASE-9/stories/CASE-2/story.md",
+            ),
+            (parent_read_at(alone("CASE-1", "4"), "2"), "2", loose),
+            (
+                parent_read_at(alone("CASE-1", "4"), "2"),
+                "3",
+                "epics/CASE-9/stories/CASE-2/story.md",
+            ),
+        ] {
+            let mut keeping = keeping(false);
+            settled(&mut keeping, held);
+            keeping.shown(answer(vec![sub("CASE-2", "CASE-1")]));
+            let found = searched(searched_at, Some("CASE-9"));
+
+            let filed =
+                keeping.stories_read(2, Some(HashMap::from([("CASE-1".to_owned(), found)])));
+
+            let filed = paths(&filed);
+            assert!(
+                filed[0][0].starts_with(expected),
+                "{searched_at}: {filed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_written_sub_task_asks_for_its_story_again_and_follows_it() {
+        let mut keeping = keeping(false);
+        keeping.shown(answer(vec![sub("CASE-2", "CASE-1")]));
+        keeping.stories_read(1, Some(story_of_the_parent("CASE-9")));
+        keeping.written(&all_written(1));
+        keeping.written(&all_written(1));
+
+        let again = keeping.shown(answer(vec![sub("CASE-2", "CASE-1")]));
+        let moved = keeping.stories_read(2, Some(story_of_the_parent("CASE-8")));
+
+        assert!(matches!(again[..], [Step::ReadStories { .. }]), "{again:?}");
+        assert_eq!(paths(&moved), [["epics/CASE-8/stories/CASE-2/story.md"]]);
     }
 }
