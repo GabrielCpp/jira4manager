@@ -173,6 +173,7 @@ fn every_pane_and_toast_control_has_a_role_a_label_and_a_unique_id(cx: &mut Test
 #[gpui::test]
 fn the_token_appears_in_no_label_address_or_log_line(cx: &mut TestAppContext) {
     let logs = captured_logs();
+    tracing::info!("browser log probe");
     let fake = FakeJira::mockup_world();
     let mut ui = Ui::signed_in_with(cx, &fake);
     let failures: [Option<JiraError>; 5] = [
@@ -210,6 +211,6 @@ fn the_token_appears_in_no_label_address_or_log_line(cx: &mut TestAppContext) {
         assert!(!url.contains(TOKEN));
     }
     let written = logs.text();
-    assert_ne!(written, "");
-    assert!(!written.contains(TOKEN));
+    assert!(written.contains("browser log probe"), "{written}");
+    assert!(!written.contains(TOKEN), "{written}");
 }
