@@ -389,7 +389,8 @@ fn a_move_in_flight_marks_the_issue_alone_and_ignores_a_second_open() {
     assert_eq!(value(&harness, SPRINT), text("Backlog"));
 
     held.release();
-    harness.settle_until(|_| message_text(&harness).is_some());
+    harness.settle_until(|_| !row_view(&harness, KEY).saving);
+    harness.settle();
 
     assert_eq!(value(&harness, SPRINT), text("Backlog"));
     assert_eq!(message_text(&harness).as_deref(), Some(MOVED_TO_15));
