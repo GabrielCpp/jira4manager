@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -62,7 +61,7 @@ impl From<StoredFolder> for PathBuf {
     fn from(stored: StoredFolder) -> Self {
         match stored {
             StoredFolder::Text(text) => text.into(),
-            StoredFolder::Units(units) => from_units(units),
+            StoredFolder::Units(units) => from_units(&units),
         }
     }
 }
@@ -73,8 +72,8 @@ fn units(folder: &Path) -> Vec<Unit> {
 }
 
 #[cfg(unix)]
-fn from_units(units: Vec<Unit>) -> PathBuf {
-    <OsString as std::os::unix::ffi::OsStringExt>::from_vec(units).into()
+fn from_units(units: &[Unit]) -> PathBuf {
+    PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(units))
 }
 
 #[cfg(windows)]
@@ -83,8 +82,8 @@ fn units(folder: &Path) -> Vec<Unit> {
 }
 
 #[cfg(windows)]
-fn from_units(units: Vec<Unit>) -> PathBuf {
-    <OsString as std::os::windows::ffi::OsStringExt>::from_wide(&units).into()
+fn from_units(units: &[Unit]) -> PathBuf {
+    <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(units).into()
 }
 
 mod stored_folder {
