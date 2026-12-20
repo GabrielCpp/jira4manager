@@ -780,13 +780,18 @@ fn the_palette_offers_clear_filters_for_a_ticked_status_alone_and_stays_shut_ove
 ) {
     let fake = site(&[]);
     let mut ui = opened(cx, &fake);
+    let palette = if cfg!(target_os = "macos") {
+        "cmd-k"
+    } else {
+        "ctrl-k"
+    };
     tick(&mut ui, "status", "Blocked");
-    ui.press("ctrl-k");
+    ui.press(palette);
     none(ui.find("command-palette"));
     ui.press("escape");
     ui.advance(PAUSE);
 
-    ui.press("ctrl-k");
+    ui.press(palette);
 
     assert!(ui.has("palette-option-clear-filters"));
     ui.type_text("clear");

@@ -1240,7 +1240,7 @@ fn the_highlighted_row_stays_in_view_as_it_moves_and_as_the_list_changes(cx: &mu
     }
     ui.type_text("area-1");
     assert_highlight_in_view(&mut ui, "narrowed");
-    ui.press("ctrl-a backspace");
+    ui.press("ctrl-a cmd-a backspace");
     assert_highlight_in_view(&mut ui, "widened");
     for _ in 0..20 {
         ui.press("down");

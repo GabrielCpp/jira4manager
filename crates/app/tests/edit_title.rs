@@ -393,7 +393,11 @@ fn a_pasted_line_break_is_dropped(cx: &mut TestAppContext) {
     ui.cx
         .write_to_clipboard(ClipboardItem::new_string("Fix\r\nlogin\n".to_string()));
 
-    ui.press("ctrl-v");
+    ui.press(if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-v"
+    });
 
     assert_eq!(ui.title_value(), "Fixlogin");
 }

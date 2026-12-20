@@ -5,7 +5,13 @@ use std::process::Command;
 use j4m_app::opener::{OpenFailed, launch};
 
 fn shell(script: &str) -> Command {
+    #[cfg(windows)]
+    let mut command = Command::new("cmd");
+    #[cfg(windows)]
+    command.args(["/C", script]);
+    #[cfg(not(windows))]
     let mut command = Command::new("sh");
+    #[cfg(not(windows))]
     command.args(["-c", script]);
     command
 }

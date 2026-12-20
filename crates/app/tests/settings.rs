@@ -3,13 +3,17 @@
 mod support;
 
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Command;
+#[cfg(unix)]
 use std::sync::mpsc::channel;
 
 use accesskit::Live;
 use gpui::{FocusHandle, Role, TestAppContext};
 use j4m_app::compose::folder_picker;
-use j4m_app::folder_picker::{FolderPicker, PipePicker, SystemPicker};
+#[cfg(unix)]
+use j4m_app::folder_picker::PipePicker;
+use j4m_app::folder_picker::{FolderPicker, SystemPicker};
 use j4m_app::strings;
 use j4m_app::views::header::MENU_ID;
 use j4m_core::{DebugOverrides, Intent, copy};
@@ -20,6 +24,11 @@ use support::{Ui, some};
 
 const SWITCH: &str = "settings-keep-copy";
 const CHOOSE: &str = "settings-choose-folder";
+const PALETTE: &str = if cfg!(target_os = "macos") {
+    "cmd-k"
+} else {
+    "ctrl-k"
+};
 
 fn open(ui: &mut Ui<'_>) {
     ui.click("settings");
@@ -139,7 +148,7 @@ fn escape_goes_to_what_is_on_top_of_the_pane(cx: &mut TestAppContext) {
     let mut ui = signed_in(cx);
     open(&mut ui);
 
-    ui.press("ctrl-k");
+    ui.press(PALETTE);
     ui.press("escape");
 
     assert!(ui.has("settings-pane"));
@@ -331,7 +340,7 @@ fn holder(ui: &mut Ui<'_>) -> Option<FocusHandle> {
 
 fn open_over(ui: &mut Ui<'_>, over: &str) {
     match over {
-        "palette" => ui.press("ctrl-k"),
+        "palette" => ui.press(PALETTE),
         "create" => ui.press("c"),
         _ => ui.click(MENU_ID),
     }

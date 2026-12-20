@@ -216,7 +216,7 @@ fn x_in_the_filter_enter_on_a_checkbox_and_gestures_on_fixed_rows_change_nothing
     ui.advance(j4m_core::PAUSE);
     ui.settle();
     assert_eq!(ticked(&mut ui), Vec::<String>::new());
-    ui.press("ctrl-a backspace");
+    ui.press("ctrl-a cmd-a backspace");
     ui.advance(j4m_core::PAUSE);
     ui.settle();
     ui.pointer_click_id(&row_of(&mix.keys[4]));
@@ -579,7 +579,7 @@ fn m_with_a_selection_opens_its_menu_from_anywhere_but_a_field_pane_or_menu(
     ui.focus_node(FILTER);
     ui.press("m");
     assert!(!menu_open(&mut ui));
-    ui.press("ctrl-a backspace");
+    ui.press("ctrl-a cmd-a backspace");
     ui.advance(j4m_core::PAUSE);
     ui.settle();
     tick_all(&mut ui, &[&mix.keys[0], &mix.keys[6]]);
