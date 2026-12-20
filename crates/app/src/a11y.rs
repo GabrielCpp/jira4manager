@@ -315,8 +315,7 @@ pub mod query {
             state
                 .frames
                 .get(&window)
-                .map(|frame| frame.nodes.clone())
-                .unwrap_or_default()
+                .map_or_default(|frame| frame.nodes.clone())
         })
     }
 

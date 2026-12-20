@@ -46,9 +46,7 @@ fn picker(harness: &CoreHarness) -> Option<CandidatesView> {
 }
 
 fn offered(harness: &CoreHarness) -> Vec<String> {
-    picker(harness)
-        .map(|view| view.rows.into_iter().map(|row| row.key).collect())
-        .unwrap_or_default()
+    picker(harness).map_or_default(|view| view.rows.into_iter().map(|row| row.key).collect())
 }
 
 fn add_existing(harness: &CoreHarness) {

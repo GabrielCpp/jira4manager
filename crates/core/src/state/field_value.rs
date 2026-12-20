@@ -224,7 +224,7 @@ pub fn start(field: &CreateField, kind: FieldKind) -> Held {
             _ => Vec::new(),
         })
     } else {
-        Entry::Text(default.map(default_text).unwrap_or_default())
+        Entry::Text(default.map_or_default(default_text))
     };
     Held {
         kind,

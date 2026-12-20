@@ -252,7 +252,7 @@ impl IssueLists {
         if self.dimmed() || self.restarting() {
             return Vec::new();
         }
-        self.kept_mut(kind).map(KeptList::press).unwrap_or_default()
+        self.kept_mut(kind).map_or_default(KeptList::press)
     }
 
     pub fn ask_again(&mut self, kind: ListKind, query: ListQuery, generation: u64) -> Vec<Ask> {
@@ -661,8 +661,7 @@ mod tests {
     fn generation_of(asks: &[(ListKind, Ask)], kind: ListKind) -> u64 {
         asks.iter()
             .find(|(of, _)| *of == kind)
-            .map(|(_, ask)| ask.generation)
-            .unwrap_or_default()
+            .map_or_default(|(_, ask)| ask.generation)
     }
 
     fn page_to(

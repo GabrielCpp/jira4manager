@@ -60,8 +60,7 @@ fn choose(model: &mut AppModel, id: &str) -> Vec<Cmd> {
 fn row_names(view: &CreateView) -> Vec<String> {
     view.fields
         .as_ref()
-        .map(|list| list.rows.iter().map(|row| row.name.clone()).collect())
-        .unwrap_or_default()
+        .map_or_default(|list| list.rows.iter().map(|row| row.name.clone()).collect())
 }
 
 fn opened(model: &mut AppModel) -> (u64, u64) {

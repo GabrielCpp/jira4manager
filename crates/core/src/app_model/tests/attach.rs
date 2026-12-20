@@ -180,9 +180,7 @@ fn picker(model: &AppModel) -> Option<CandidatesView> {
 }
 
 fn offered_keys(model: &AppModel) -> Vec<String> {
-    picker(model)
-        .map(|view| view.rows.into_iter().map(|row| row.key).collect())
-        .unwrap_or_default()
+    picker(model).map_or_default(|view| view.rows.into_iter().map(|row| row.key).collect())
 }
 
 fn highlighted(model: &AppModel) -> Option<String> {

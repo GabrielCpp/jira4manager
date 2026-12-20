@@ -449,8 +449,7 @@ fn a_dropped_epic_takes_no_place_in_the_thousand_a_run_reads() {
 fn selected(harness: &CoreHarness) -> Vec<String> {
     let mut keys = backlog_view(harness)
         .selection
-        .map(|held| held.keys)
-        .unwrap_or_default();
+        .map_or_default(|held| held.keys);
     keys.sort();
     keys
 }

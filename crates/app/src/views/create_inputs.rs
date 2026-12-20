@@ -213,8 +213,7 @@ impl CreateInputs {
         let rows = view
             .fields
             .as_ref()
-            .map(|list| list.rows.clone())
-            .unwrap_or_default();
+            .map_or_default(|list| list.rows.clone());
         let wanted: HashSet<String> = rows
             .iter()
             .filter(|row| {

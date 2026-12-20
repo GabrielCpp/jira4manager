@@ -107,7 +107,7 @@ pub fn is_web_address(href: &str) -> bool {
 
 #[must_use]
 pub fn to_view(doc: Option<&Value>) -> DescriptionView {
-    let content = doc.map(children).unwrap_or_default();
+    let content = doc.map_or_default(children);
     if content.is_empty() {
         return DescriptionView::Empty;
     }

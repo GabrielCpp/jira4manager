@@ -455,8 +455,7 @@ impl AppModel {
         let project = self
             .issues
             .as_ref()
-            .map(|load| load.project.as_str())
-            .unwrap_or_default();
+            .map_or_default(|load| load.project.as_str());
         let toolbar = ToolbarView {
             show_done: ToggleView {
                 label: copy::SHOW_DONE.to_string(),
@@ -539,8 +538,7 @@ impl AppModel {
             lists
                 .shown(kind)
                 .filter(|_| kind == ListKind::Open || lists.done_visible())
-                .map(|list| list.rows.rows())
-                .unwrap_or_default()
+                .map_or_default(|list| list.rows.rows())
         };
         issue_groups(
             rows_of(ListKind::Open),

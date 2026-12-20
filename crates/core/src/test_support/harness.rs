@@ -92,9 +92,7 @@ impl JiraConnector for FakeConnector {
 }
 
 fn site_text(site: &str) -> String {
-    Site::parse(site, LoopbackHttp::Allowed)
-        .map(|site| site.as_str().to_string())
-        .unwrap_or_default()
+    Site::parse(site, LoopbackHttp::Allowed).map_or_default(|site| site.as_str().to_string())
 }
 
 pub struct HarnessBuilder {

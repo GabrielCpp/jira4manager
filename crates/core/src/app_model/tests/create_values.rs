@@ -205,8 +205,7 @@ fn highlighted(view: &CreateView) -> Option<String> {
 fn list_labels(view: &CreateView) -> Vec<String> {
     view.list
         .as_ref()
-        .map(|list| list.rows.iter().map(|row| row.label.clone()).collect())
-        .unwrap_or_default()
+        .map_or_default(|list| list.rows.iter().map(|row| row.label.clone()).collect())
 }
 
 fn sent(model: &mut AppModel) -> Vec<(String, serde_json::Value)> {
