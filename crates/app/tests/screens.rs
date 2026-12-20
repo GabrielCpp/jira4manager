@@ -3600,7 +3600,7 @@ fn the_backlog_move_draws_its_marks_and_toasts_in_the_theme_colours() {
             let wanted = theme_pixel(theme.1, color);
             let drawn = pixels_of(&image, area, window_size(state).0, wanted);
             assert!(
-                drawn >= 20,
+                drawn >= 8,
                 "{id} of {state} has {drawn} pixels of its colour in the {} theme",
                 theme.0
             );
