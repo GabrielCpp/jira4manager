@@ -441,13 +441,17 @@ fn first_option(snapshot: &Snapshot) -> String {
     }
 }
 
-fn draw(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) -> RgbaImage {
-    for _ in 0..20 {
-        std::thread::sleep(std::time::Duration::from_millis(10));
+fn settle_window(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
+    for _ in 0..5 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
         cx.run_until_parked();
     }
     cx.update_window(window, |_, window, app| window.draw(app).clear(app))
         .unwrap();
+}
+
+fn draw(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) -> RgbaImage {
+    settle_window(cx, window);
     cx.capture_screenshot(window).unwrap()
 }
 
@@ -705,7 +709,7 @@ fn scroll_to_end(
     shell: &gpui::Entity<Shell>,
     state: &str,
 ) {
-    draw(cx, window);
+    settle_window(cx, window);
     cx.update(|app| {
         let rows = if state.starts_with("epics-") {
             shell.read(app).epic_rows().clone()
@@ -729,7 +733,7 @@ fn focus_count(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, toolt
             window.dispatch_keystroke(gpui::Keystroke::parse("shift-tab").unwrap(), app);
         })
         .unwrap();
-        draw(cx, window);
+        settle_window(cx, window);
         if j4m_app::a11y::query::find(id, tooltip).is_some() {
             return;
         }
@@ -744,7 +748,7 @@ fn tab_to(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, target: &s
             window.dispatch_keystroke(gpui::Keystroke::parse("tab").unwrap(), app);
         })
         .unwrap();
-        draw(cx, window);
+        settle_window(cx, window);
         let focused = j4m_app::a11y::query::find(id, target)
             .and_then(|node| node.focus)
             .is_some_and(|handle| {
@@ -773,7 +777,7 @@ fn press_key(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle, key: &'
         window.dispatch_event(gpui::PlatformInput::KeyUp(up), app);
     })
     .unwrap();
-    draw(cx, window);
+    settle_window(cx, window);
 }
 
 fn open_picker_on_the_second_row(
@@ -784,10 +788,10 @@ fn open_picker_on_the_second_row(
     tab_to(cx, window, "board-picker");
     press_key(cx, window, "enter");
     rig.quiet();
-    draw(cx, window);
+    settle_window(cx, window);
     press_key(cx, window, "down");
     rig.quiet();
-    draw(cx, window);
+    settle_window(cx, window);
     let id = window.window_id();
     let row = j4m_app::a11y::query::find(id, "board-option-5").and_then(|node| node.focus);
     let focused = row.is_some_and(|handle| {
@@ -1293,7 +1297,7 @@ fn drag_between(
     let moved =
         [from + gpui::point(px(12.), px(12.)), to].map(|position| pressed_move(position, held));
     for event in std::iter::once(press(from)).chain(moved) {
-        draw(cx, window);
+        settle_window(cx, window);
         dispatch(cx, window, event);
     }
 }
@@ -2604,7 +2608,7 @@ fn capture_then<T>(
     let mut held = reach(&rig, state);
     let shell = shell.unwrap();
     if let Some(text) = typed_summary(state) {
-        draw(&mut cx, window.into());
+        settle_window(&mut cx, window.into());
         show_summary(&mut cx, window.into(), &shell, text);
     }
     if scrolls_to_the_end(state) {
@@ -2614,18 +2618,18 @@ fn capture_then<T>(
         focus_count(&mut cx, window.into(), "issues-count-jql");
     }
     if state == "board-count-tip" {
-        draw(&mut cx, window.into());
+        settle_window(&mut cx, window.into());
         focus_count(&mut cx, window.into(), "board-count-jql");
     }
     if state == "board-picker-open" {
-        draw(&mut cx, window.into());
+        settle_window(&mut cx, window.into());
         open_picker_on_the_second_row(&mut cx, window.into(), &rig);
     }
     drag_for(&mut cx, window.into(), state);
     if let Some(keys) = &keys {
-        draw(&mut cx, window.into());
+        settle_window(&mut cx, window.into());
         held = navigate(&rig, state, keys);
-        draw(&mut cx, window.into());
+        settle_window(&mut cx, window.into());
     }
     if let Some(target) = focus_target(state, keys.as_ref()) {
         tab_to(&mut cx, window.into(), &target);
@@ -2634,25 +2638,25 @@ fn capture_then<T>(
         show_sidebar(&mut cx, window.into());
     }
     if state == "board-scrolled-720" {
-        draw(&mut cx, window.into());
+        settle_window(&mut cx, window.into());
         tab_to(&mut cx, window.into(), &last_card(&rig));
     }
     let top = (state == "epic-dialog-browser").then(|| {
-        draw(&mut cx, window.into());
+        settle_window(&mut cx, window.into());
         let top = draw(&mut cx, window.into());
         wheel_to_the_end(&mut cx, window.into(), 4_000.);
         top
     });
     if state == "kanban-backlog-capped" {
-        draw(&mut cx, window.into());
+        settle_window(&mut cx, window.into());
         wheel_to_the_end(&mut cx, window.into(), 100_000.);
     }
     if state == "epic-child-remove-hovered" {
-        draw(&mut cx, window.into());
+        settle_window(&mut cx, window.into());
         move_pointer(&mut cx, window.into(), hovered_line_centre());
     }
     let delete_hold = matches!(state, "settings-deleting" | "sign-out-prompt-deleting").then(|| {
-        draw(&mut cx, window.into());
+        settle_window(&mut cx, window.into());
         let hold = rig.folder.hold_delete();
         if state == "sign-out-prompt-deleting" {
             rig.handle.send(Intent::DeleteCopyAndSignOut);
@@ -2674,7 +2678,7 @@ fn capture_then<T>(
         hold
     });
     if matches!(state, "settings-closed" | "settings-delete-failed-closed") {
-        draw(&mut cx, window.into());
+        settle_window(&mut cx, window.into());
         rig.handle.send(Intent::CloseSettings);
         rig.quiet();
     }
@@ -2697,8 +2701,8 @@ fn show_sidebar(cx: &mut HeadlessAppContext, window: gpui::AnyWindowHandle) {
         .unwrap();
     cx.update_window(window, |_, window, app| toggle(window, app))
         .unwrap();
-    draw(cx, window);
-    draw(cx, window);
+    settle_window(cx, window);
+    settle_window(cx, window);
     assert!(j4m_app::a11y::query::find(window.window_id(), "project-CASE").is_some());
 }
 
@@ -2942,24 +2946,51 @@ fn the_cut_off_picker_keeps_its_count_beside_the_title_and_its_end_under_the_lis
 #[test]
 fn screens_are_written_in_both_themes() {
     let dir = out_dir();
-    let mut backgrounds = Vec::new();
-    for state in STATES {
-        for theme in THEMES {
-            let image = capture(state, theme);
-            assert!(image.width() > 0 && image.height() > 0);
-            image
-                .save(dir.join(format!("{state}-{}.png", theme.0)))
-                .unwrap();
-            if state == "list-focused" {
-                assert_ring_runs_along_the_list_edges(&image, theme.1);
-            }
-            backgrounds.push((
-                theme.0,
-                state,
-                *image.get_pixel(image.width() - 2, image.height() - 2),
-            ));
+    let jobs: Vec<(&str, (&str, ThemeMode))> = STATES
+        .into_iter()
+        .flat_map(|state| THEMES.into_iter().map(move |theme| (state, theme)))
+        .collect();
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .clamp(1, 4);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let backgrounds = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                let dir = &dir;
+                let jobs = &jobs;
+                let next = &next;
+                scope.spawn(move || {
+                    let mut seen = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&(state, theme)) = jobs.get(index) else {
+                            break;
+                        };
+                        let image = capture(state, theme);
+                        assert!(image.width() > 0 && image.height() > 0);
+                        image
+                            .save(dir.join(format!("{state}-{}.png", theme.0)))
+                            .unwrap();
+                        if state == "list-focused" {
+                            assert_ring_runs_along_the_list_edges(&image, theme.1);
+                        }
+                        seen.push((
+                            theme.0,
+                            state,
+                            *image.get_pixel(image.width() - 2, image.height() - 2),
+                        ));
+                    }
+                    seen
+                })
+            })
+            .collect();
+        let mut all = Vec::with_capacity(jobs.len());
+        for handle in handles {
+            all.extend(handle.join().unwrap());
         }
-    }
+        all
+    });
     for (theme, state, pixel) in &backgrounds {
         let other = backgrounds
             .iter()
@@ -3495,7 +3526,7 @@ fn the_drop_target_tint_follows_the_pointer_and_clears_when_the_drag_ends() {
                     pressed_move(done.center(), held),
                     release(done.center()),
                 ] {
-                    draw(cx, window);
+                    settle_window(cx, window);
                     dispatch(cx, window, event);
                 }
                 let dropped = pixels_at(&draw(cx, window), foot, window_size);
