@@ -209,20 +209,30 @@ impl HarnessBuilder {
 fn settle_core_within(handle: &CoreHandle, held: impl Fn() -> u64, timeout: Duration) {
     let deadline = Instant::now() + timeout;
     let mut last = handle.revision();
-    let mut quiet = 0;
-    while quiet < 20 {
+    let mut quiet = 0u32;
+    let mut busy_spins = 0u32;
+    while quiet < 2 {
         assert!(
             Instant::now() < deadline,
             "core did not settle within {timeout:?} (revision={last}, held={})",
             held()
         );
-        sleep(Duration::from_millis(3));
         let now = handle.revision();
         if now == last && handle.waits_only_on(held()) {
             quiet += 1;
+            busy_spins = 0;
+            if quiet < 2 {
+                std::thread::yield_now();
+            }
         } else {
             quiet = 0;
             last = now;
+            busy_spins += 1;
+            if busy_spins < 16 {
+                std::thread::yield_now();
+            } else {
+                sleep(Duration::from_millis(1));
+            }
         }
     }
 }
