@@ -566,11 +566,21 @@ impl AppModel {
                 Vec::new()
             }
             Run::Send(intents) => {
+                let origin = self
+                    .palette
+                    .as_ref()
+                    .and_then(|palette| palette.context.focused.clone());
                 self.palette = None;
                 self.recent.push(command);
                 let mut cmds = Vec::new();
                 for intent in intents {
-                    cmds.extend(self.intent(intent));
+                    if matches!(intent, Intent::SignOut) {
+                        cmds.extend(self.trigger_sign_out(
+                            crate::snapshot::SignOutReturnTarget::Control(origin.clone()),
+                        ));
+                    } else {
+                        cmds.extend(self.intent(intent));
+                    }
                 }
                 cmds
             }

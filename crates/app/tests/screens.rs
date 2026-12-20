@@ -48,7 +48,7 @@ use serde_json::json;
 use support::board::{adopt, card, column_body, row_of};
 use support::{EMAIL, SITE, Setup, TOKEN, created, screen_field};
 
-const STATES: [&str; 249] = [
+const STATES: [&str; 253] = [
     "comments-loading",
     "comments-listed",
     "comments-empty",
@@ -298,6 +298,10 @@ const STATES: [&str; 249] = [
     "settings-delete-failed",
     "settings-delete-failed-closed",
     "settings-on-refused",
+    "sign-out-prompt",
+    "sign-out-prompt-narrow",
+    "sign-out-prompt-deleting",
+    "sign-in-delete-banner",
 ];
 const LONG_NAME_LENGTH: usize = 255;
 const COPY_FOLDER: &str = "/home/ana/notes/jira";
@@ -2224,11 +2228,43 @@ fn open_settings(rig: &support::Rig, state: &str) {
     }
 }
 
+fn open_sign_out_prompt(rig: &support::Rig, state: &str) {
+    rig.handle.send(Intent::OpenSettings);
+    rig.quiet();
+    rig.handle.send(Intent::PressKeepCopy);
+    rig.quiet();
+    rig.handle.send(Intent::FolderPicked {
+        serial: expect_pick_serial(&rig.handle.events()),
+        folder: Some(PathBuf::from(COPY_FOLDER)),
+    });
+    rig.quiet();
+    rig.handle.send(Intent::CloseSettings);
+    rig.quiet();
+    if state == "sign-in-delete-banner" {
+        rig.folder.fail_delete(COPY_FOLDER, 3);
+        rig.handle.send(Intent::SignOut);
+        rig.quiet();
+        rig.handle.send(Intent::DeleteCopyAndSignOut);
+        rig.quiet_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+        return;
+    }
+    rig.handle.send(Intent::SignOut);
+    rig.quiet();
+}
+
 fn opens_a_panel(rig: &support::Rig, state: &str) -> bool {
     if state.starts_with("palette-") {
         open_palette(rig, state);
     } else if state.starts_with("settings-") {
         open_settings(rig, state);
+    } else if matches!(
+        state,
+        "sign-out-prompt"
+            | "sign-out-prompt-narrow"
+            | "sign-out-prompt-deleting"
+            | "sign-in-delete-banner"
+    ) {
+        open_sign_out_prompt(rig, state);
     } else {
         return false;
     }
@@ -2422,7 +2458,7 @@ fn window_size(state: &str) -> (f32, f32) {
     let width = match state {
         "pane-narrow-back" => 700.0,
         "epics-toolbar-new-epic" | "epic-covering-assignee" => 860.0,
-        "board-picker-narrow" | "palette-narrow" => 640.0,
+        "board-picker-narrow" | "palette-narrow" | "sign-out-prompt-narrow" => 640.0,
         _ => 1100.0,
     };
     let height = if state == "epic-properties-revealed" || state.starts_with("comments-") {
@@ -2608,16 +2644,26 @@ fn capture_then<T>(
         draw(&mut cx, window.into());
         move_pointer(&mut cx, window.into(), hovered_line_centre());
     }
-    let delete_hold = (state == "settings-deleting").then(|| {
+    let delete_hold = matches!(state, "settings-deleting" | "sign-out-prompt-deleting").then(|| {
         draw(&mut cx, window.into());
         let hold = rig.folder.hold_delete();
-        rig.handle.send(Intent::PressKeepCopy);
-        rig.quiet_until(|snapshot| {
-            matches!(
-                snapshot.screen,
-                Screen::Main(ref main) if main.settings.as_ref().is_some_and(|pane| pane.deleting)
-            )
-        });
+        if state == "sign-out-prompt-deleting" {
+            rig.handle.send(Intent::DeleteCopyAndSignOut);
+            rig.quiet_until(|snapshot| {
+                matches!(
+                    snapshot.screen,
+                    Screen::Main(ref main) if main.sign_out_prompt.as_ref().is_some_and(|prompt| prompt.deleting)
+                )
+            });
+        } else {
+            rig.handle.send(Intent::PressKeepCopy);
+            rig.quiet_until(|snapshot| {
+                matches!(
+                    snapshot.screen,
+                    Screen::Main(ref main) if main.settings.as_ref().is_some_and(|pane| pane.deleting)
+                )
+            });
+        }
         hold
     });
     if matches!(state, "settings-closed" | "settings-delete-failed-closed") {
@@ -4034,4 +4080,30 @@ fn settings_deletion_screens_and_banner_contrast_pass_in_both_themes() {
             ),
         ]
     });
+}
+
+#[test]
+fn sign_out_prompt_screens_render_in_both_themes() {
+    let dir = out_dir();
+    let states = [
+        "sign-out-prompt",
+        "sign-out-prompt-narrow",
+        "sign-out-prompt-deleting",
+        "sign-in-delete-banner",
+    ];
+    for state in states {
+        let mut corners = Vec::new();
+        for theme in THEMES {
+            let image = capture(state, theme);
+            assert!(image.width() > 0 && image.height() > 0);
+            image
+                .save(dir.join(format!("{state}-{}.png", theme.0)))
+                .unwrap();
+            corners.push(*image.get_pixel(image.width() - 2, image.height() - 2));
+        }
+        assert_ne!(
+            corners[0], corners[1],
+            "{state} looks the same in both themes"
+        );
+    }
 }

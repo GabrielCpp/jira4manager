@@ -96,8 +96,9 @@ impl EpicsScreen {
         before: Option<&MainView>,
         after: Option<&MainView>,
         held: Option<String>,
+        suppress_focus: bool,
     ) {
-        self.child_focus.apply(after);
+        self.child_focus.apply(after, suppress_focus);
         if let Some(key) = self.child_focus.due_key() {
             self.child_rows.want(&key);
         }
@@ -109,6 +110,12 @@ impl EpicsScreen {
             self.reveal.scroll.set_offset(point(px(0.), px(0.)));
             self.child_rows.forget();
             self.pane_key = pane_key;
+        }
+        if suppress_focus {
+            self.returning = None;
+            self.held = None;
+            self.after_create = None;
+            return;
         }
         let Some(after) = after.filter(|main| main.view == ViewKind::Epics) else {
             self.returning = None;

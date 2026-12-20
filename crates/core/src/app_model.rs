@@ -18,9 +18,10 @@ use crate::copy_folder::{CopyError, CopyFile, Wrote};
 use crate::credential_store::KeychainError;
 use crate::jql::{ListQuery, PaletteQuery};
 use crate::snapshot::{
-    BoardTab, ChildFocusMove, CoreEvent, CreateReturn, CrumbView, HeaderView, Indicator, Intent,
-    ListId, MainView, MessageKind, PaneBody, PaneView, PickerOption, PickerView, ProjectEntry,
-    ProjectsView, Screen, SignInView, Snapshot, ViewKind,
+    BoardTab, ChildFocusMove, CopyDeleteBannerView, CoreEvent, CreateReturn, CrumbView, HeaderView,
+    Indicator, Intent, ListId, MainView, MessageKind, PaneBody, PaneView, PickerOption, PickerView,
+    ProjectEntry, ProjectsView, Screen, SignInView, SignOutPromptView, SignOutReturn,
+    SignOutReturnTarget, Snapshot, ViewKind,
 };
 use crate::state::backlog::BacklogAnswer;
 use crate::state::backlog_move::{BacklogMove, MoveRun};
@@ -1085,6 +1086,22 @@ struct Pending {
     display_name: Option<String>,
 }
 
+struct CopyDeleteBanner {
+    serial: u64,
+    text: String,
+}
+
+struct SignOutPrompt {
+    folder: PathBuf,
+    return_focus: SignOutReturnTarget,
+    deleting: Option<u64>,
+}
+
+enum PendingSignOut {
+    Keep,
+    DeleteWithBanner(Option<CopyDeleteBanner>),
+}
+
 pub struct AppModel {
     loopback: LoopbackHttp,
     debug: Option<DebugSession>,
@@ -1161,7 +1178,12 @@ pub struct AppModel {
     pick_serial: u64,
     delete_serial: u64,
     active_delete: Option<u64>,
-    copy_delete_banner: Option<String>,
+    banner_serial: u64,
+    copy_delete_banner: Option<CopyDeleteBanner>,
+    sign_out_prompt: Option<SignOutPrompt>,
+    sign_out_return: Option<SignOutReturn>,
+    sign_out_return_serial: u64,
+    pending_sign_out: Option<PendingSignOut>,
     home: Option<PathBuf>,
 }
 
@@ -1249,7 +1271,12 @@ impl AppModel {
             pick_serial: 0,
             delete_serial: 0,
             active_delete: None,
+            banner_serial: 0,
             copy_delete_banner: None,
+            sign_out_prompt: None,
+            sign_out_return: None,
+            sign_out_return_serial: 0,
+            pending_sign_out: None,
             home: None,
         }
     }
@@ -1556,10 +1583,17 @@ impl AppModel {
             self.form.email = session.email;
         }
         let removing = self.signing_out;
+        let deleting_for_sign_out = self
+            .sign_out_prompt
+            .as_ref()
+            .and_then(|prompt| prompt.deleting);
+        let pending = self.pending_sign_out.take();
+        let mut cmds = self.finish_sign_out_copy(pending);
         self.open_sign_in(Some(copy::TOKEN_STOPPED.to_string()), Mark::Token);
+        self.active_delete = deleting_for_sign_out;
         self.form.revision += 1;
         self.form.token_reset += 1;
-        let mut cmds = vec![Cmd::EndSession];
+        cmds.push(Cmd::EndSession);
         if let (Some(issued_for), false) = (rejected, removing) {
             cmds.push(Cmd::DeleteToken {
                 epoch: self.epoch,
@@ -1611,7 +1645,9 @@ impl AppModel {
         self.messages.clear();
         self.kept_copy.signed_out();
         self.active_delete = None;
-        self.copy_delete_banner = None;
+        self.sign_out_prompt = None;
+        self.sign_out_return = None;
+        self.pending_sign_out = None;
         self.form.error = error;
         self.form.mark = mark;
         self.form.checking = false;
@@ -1884,21 +1920,40 @@ impl AppModel {
         }
         if result.is_err() {
             self.signing_out = false;
+            if let Some(PendingSignOut::DeleteWithBanner(Some(banner))) =
+                self.pending_sign_out.take()
+            {
+                self.copy_delete_banner = Some(banner);
+            }
             return self.toast(copy::SIGN_OUT_REFUSED, MessageKind::Failure);
         }
+        let pending = self.pending_sign_out.take();
+        let mut cmds = self.finish_sign_out_copy(pending);
         if let Some(session) = self.session.clone() {
             self.form.site = session.site.field_form();
             self.form.email = session.email;
         }
         self.open_sign_in(None, Mark::None);
         self.form.revision += 1;
-        let mut cmds = vec![Cmd::EndSession];
+        cmds.push(Cmd::EndSession);
         cmds.extend(self.toast(copy::SIGNED_OUT, MessageKind::Confirmation));
         cmds
     }
 
     #[allow(clippy::too_many_lines)]
     fn intent(&mut self, intent: Intent) -> Vec<Cmd> {
+        if self.sign_out_prompt.is_some()
+            && !matches!(
+                intent,
+                Intent::CancelSignOut
+                    | Intent::KeepCopyAndSignOut
+                    | Intent::DeleteCopyAndSignOut
+                    | Intent::FolderPicked { .. }
+                    | Intent::BrowserFailed { .. }
+            )
+        {
+            return Vec::new();
+        }
         match intent {
             intent if self.epics_view_takes(&intent) => self.epics_intent(intent),
             intent @ (Intent::ShowView { .. }
@@ -2008,7 +2063,11 @@ impl AppModel {
             | Intent::SubmitCreate
             | Intent::RetryCreateRead
             | Intent::OpenCreated { .. }) => self.create_intent(intent),
-            intent @ (Intent::SignOut | Intent::Palette(_)) => self.window_intent(intent),
+            intent @ (Intent::SignOut
+            | Intent::CancelSignOut
+            | Intent::KeepCopyAndSignOut
+            | Intent::DeleteCopyAndSignOut
+            | Intent::Palette(_)) => self.window_intent(intent),
             intent @ (Intent::OpenSettings
             | Intent::CloseSettings
             | Intent::PressKeepCopy
@@ -2020,7 +2079,11 @@ impl AppModel {
     fn window_intent(&mut self, intent: Intent) -> Vec<Cmd> {
         match intent {
             Intent::Palette(intent) => self.palette_intent(intent),
-            _ => self.sign_out(),
+            Intent::SignOut => self.trigger_sign_out(SignOutReturnTarget::Sidebar),
+            Intent::CancelSignOut => self.cancel_sign_out(),
+            Intent::KeepCopyAndSignOut => self.keep_copy_and_sign_out(),
+            Intent::DeleteCopyAndSignOut => self.delete_copy_and_sign_out(),
+            _ => Vec::new(),
         }
     }
 
@@ -2107,7 +2170,57 @@ impl AppModel {
         }]
     }
 
-    fn sign_out(&mut self) -> Vec<Cmd> {
+    fn trigger_sign_out(&mut self, return_focus: SignOutReturnTarget) -> Vec<Cmd> {
+        if self.place != Place::Main
+            || self.signing_out
+            || self.sign_out_prompt.is_some()
+            || self.session.is_none()
+        {
+            return Vec::new();
+        }
+        self.sign_out_return = None;
+        self.pending_pick = None;
+        if let Some(keeping) = self.kept_copy.keeping() {
+            self.sign_out_prompt = Some(SignOutPrompt {
+                folder: keeping.folder().to_path_buf(),
+                return_focus,
+                deleting: None,
+            });
+            return Vec::new();
+        }
+        self.begin_sign_out(None)
+    }
+
+    fn cancel_sign_out(&mut self) -> Vec<Cmd> {
+        let Some(prompt) = self
+            .sign_out_prompt
+            .take_if(|prompt| prompt.deleting.is_none())
+        else {
+            return Vec::new();
+        };
+        self.sign_out_return_serial += 1;
+        self.sign_out_return = Some(SignOutReturn {
+            serial: self.sign_out_return_serial,
+            target: prompt.return_focus,
+        });
+        Vec::new()
+    }
+
+    fn keep_copy_and_sign_out(&mut self) -> Vec<Cmd> {
+        if self.place != Place::Main || self.signing_out {
+            return Vec::new();
+        }
+        if self
+            .sign_out_prompt
+            .take_if(|prompt| prompt.deleting.is_none())
+            .is_none()
+        {
+            return Vec::new();
+        }
+        self.begin_sign_out(Some(PendingSignOut::Keep))
+    }
+
+    fn begin_sign_out(&mut self, pending: Option<PendingSignOut>) -> Vec<Cmd> {
         let Some(session) = self.session.clone() else {
             return Vec::new();
         };
@@ -2115,13 +2228,16 @@ impl AppModel {
             return Vec::new();
         }
         if !session.persist {
+            let mut cmds = self.finish_sign_out_copy(pending);
             self.form.site = session.site.field_form();
             self.form.email = session.email;
             self.open_sign_in(None, Mark::None);
             self.form.revision += 1;
-            return vec![Cmd::EndSession];
+            cmds.push(Cmd::EndSession);
+            return cmds;
         }
         self.signing_out = true;
+        self.pending_sign_out = pending;
         vec![Cmd::DeleteToken {
             epoch: self.epoch,
             reason: DeleteReason::SignOut,
@@ -2633,9 +2749,21 @@ impl AppModel {
                 Screen::Main(Box::new(main))
             }
         };
+        let copy_delete_banner = match self.place {
+            Place::Checking => None,
+            Place::SignIn | Place::Main => {
+                self.copy_delete_banner
+                    .as_ref()
+                    .map(|banner| CopyDeleteBannerView {
+                        serial: banner.serial,
+                        text: banner.text.clone(),
+                    })
+            }
+        };
         Snapshot {
             screen,
             message: self.messages.view(),
+            copy_delete_banner,
         }
     }
 
@@ -2730,7 +2858,15 @@ impl AppModel {
             create_return: self.create_return.clone(),
             settings: self.settings_view(),
             settings_return: self.settings_return,
-            copy_delete_banner: self.copy_delete_banner.clone(),
+            sign_out_prompt: self.sign_out_prompt.as_ref().map(|prompt| {
+                let shown =
+                    crate::state::kept_copy::shown_path(&prompt.folder, self.home.as_deref());
+                SignOutPromptView {
+                    title: copy::sign_out_prompt_title(&shown),
+                    deleting: prompt.deleting.is_some(),
+                }
+            }),
+            sign_out_return: self.sign_out_return.clone(),
             signing_out: self.signing_out,
             nav,
             palette: None,

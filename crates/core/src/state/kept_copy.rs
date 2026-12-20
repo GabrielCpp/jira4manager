@@ -110,18 +110,45 @@ impl KeptCopy {
         .is_some()
     }
 
+    fn into_deleting(keeping: &Keeping, serial: u64) -> (Self, (PathBuf, String)) {
+        let folder = keeping.folder().to_path_buf();
+        let site = keeping.site().to_owned();
+        (
+            Self::Deleting {
+                serial,
+                folder: folder.clone(),
+            },
+            (folder, site),
+        )
+    }
+
     pub fn turn_off(&mut self, serial: u64) -> Option<(PathBuf, String)> {
-        self.transition_from_on(|keeping| {
-            let folder = keeping.folder().to_path_buf();
-            let site = keeping.site().to_owned();
-            (
-                Self::Deleting {
-                    serial,
-                    folder: folder.clone(),
-                },
-                (folder, site),
-            )
-        })
+        self.transition_from_on(|keeping| Self::into_deleting(&keeping, serial))
+    }
+
+    pub fn turn_off_for_sign_out(&mut self, serial: u64) -> Option<(PathBuf, String)> {
+        match std::mem::take(self) {
+            Self::On(keeping)
+            | Self::ChoosingOn { keeping, .. }
+            | Self::JudgingOn { keeping, .. } => {
+                let (state, out) = Self::into_deleting(&keeping, serial);
+                *self = state;
+                Some(out)
+            }
+            other @ (Self::Off
+            | Self::Choosing { .. }
+            | Self::Judging { .. }
+            | Self::Deleting { .. }) => {
+                *self = other;
+                None
+            }
+        }
+    }
+
+    pub fn turn_off_keeping_files(&mut self) {
+        if self.deleting_state().is_none() {
+            *self = Self::Off;
+        }
     }
 
     fn deleting_state(&self) -> Option<(u64, &Path)> {

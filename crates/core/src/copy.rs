@@ -1676,6 +1676,11 @@ pub fn copy_not_written(shown: &str) -> String {
 }
 
 #[must_use]
+pub fn sign_out_prompt_title(folder: &str) -> String {
+    format!("Delete the copy in {folder} too?")
+}
+
+#[must_use]
 pub fn copy_not_deleted(count: usize, folder: &str) -> String {
     let noun = if count == 1 { "file" } else { "files" };
     format!(

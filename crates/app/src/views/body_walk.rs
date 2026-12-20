@@ -109,9 +109,24 @@ pub struct Bodies {
 }
 
 impl Bodies {
-    pub fn apply(&mut self, after: Option<&MainView>, cx: &App) {
+    pub fn apply(&mut self, after: Option<&MainView>, suppress_focus: bool, cx: &App) {
         self.board.apply(after, cx);
         self.backlog.apply(after, cx);
+        if suppress_focus {
+            self.clear_focus();
+        }
+    }
+
+    pub fn clear_focus(&mut self) {
+        self.walk = None;
+        self.focus_dropped = false;
+        self.focused = None;
+        self.toast_return = None;
+        self.menu_opener = None;
+        self.row_focus = None;
+        self.picking = Picking::default();
+        self.board.follow().borrow_mut().take();
+        self.backlog.follow().borrow_mut().take();
     }
 
     #[must_use]

@@ -12,11 +12,14 @@ use std::time::Duration;
 use j4m_core::adapters::DiskCopyFolder;
 use j4m_core::config::DebugOverrides;
 use j4m_core::runner::{Core, Ports};
-use j4m_core::snapshot::{Screen, SettingsTarget, SettingsView, ViewKind};
+use j4m_core::snapshot::{
+    PaletteContext, PaletteIntent, PaletteMode, Screen, SettingsTarget, SettingsView,
+    SignOutReturnTarget, ViewKind,
+};
 use j4m_core::test_support::{
     CoreHarness, FakeConnector, FakeCredentialStore, KeychainMode, ManualClock, MemoryConfig,
-    TEST_EMAIL, TEST_SITE, TEST_TOKEN, epics_listed, epics_open, expect_pick_serial, project_open,
-    settle_core,
+    StoreOp, TEST_EMAIL, TEST_SITE, TEST_TOKEN, epics_listed, epics_open, expect_pick_serial,
+    project_open, settle_core,
 };
 use j4m_core::{Intent, copy};
 use jira_api::JiraError;
@@ -26,7 +29,9 @@ use jira_api::scenario::{EpicShape, large_epic, large_epics};
 use support::epics::{choose_epic, epic_keys, show, toggle_done};
 use support::property::pick as pick_value;
 use support::settings::{copy_world, open_settings, picks, settings_pane};
-use support::{captured_log, describe, main_view, message_text, offered, retitle, sign_in_view};
+use support::{
+    captured_log, describe, main_view, message_text, offered, requests_of, retitle, sign_in_view,
+};
 
 const NOTES: &str = "/home/ana/notes/jira";
 const INDEX: &str = "epics/index.md";
@@ -36,6 +41,20 @@ fn epics(fake: &FakeJira) -> CoreHarness {
     harness.settle_until(|snapshot| epics_listed(snapshot) > 0);
     harness.settle();
     harness
+}
+
+fn banner_text(harness: &CoreHarness) -> Option<String> {
+    harness
+        .snapshot()
+        .copy_delete_banner
+        .map(|banner| banner.text)
+}
+
+fn banner_serial(harness: &CoreHarness) -> Option<u64> {
+    harness
+        .snapshot()
+        .copy_delete_banner
+        .map(|banner| banner.serial)
 }
 
 fn settings(harness: &CoreHarness) -> SettingsView {
@@ -305,28 +324,55 @@ fn a_folder_whose_name_is_not_text_stays_on_after_a_relaunch() {
 }
 
 #[test]
-fn a_sign_out_keeps_the_copy_for_the_same_site_alone() {
+fn a_session_expiry_keeps_the_copy_for_the_same_site_and_explicit_keep_turns_it_off() {
+    let fake = copy_world();
     let harness = CoreHarness::builder()
-        .jira(copy_world())
+        .jira(fake.clone())
         .other_site("https://other-labs.atlassian.net", copy_world())
         .start();
     harness.sign_in();
     turn_on(&harness);
 
-    harness.send(Intent::SignOut);
+    fake.refuse_next(Call::SearchOpen, 401);
+    harness.send(Intent::Refresh);
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
     harness.sign_in();
     open_settings(&harness);
     assert!(settings(&harness).on);
     assert_eq!(saved_folder(&harness).as_deref(), Some(Path::new(NOTES)));
 
+    fake.refuse_next(Call::SearchOpen, 401);
+    harness.send(Intent::Refresh);
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    harness.send(Intent::SignIn {
+        site: "https://other-labs.atlassian.net".to_owned(),
+        email: TEST_EMAIL.to_owned(),
+        token: TEST_TOKEN.to_owned(),
+    });
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::Main(_)));
+    open_settings(&harness);
+
+    assert!(
+        !settings(&harness).on,
+        "other site kept copy on: {:?}, saved_folder={:?}",
+        settings(&harness),
+        saved_folder(&harness)
+    );
+    assert_eq!(saved_folder(&harness), None);
+
+    press(&harness);
+    pick(&harness, Some(NOTES));
+    assert!(settings(&harness).on);
     harness.send(Intent::SignOut);
+    assert!(main_view(&harness).sign_out_prompt.is_some());
+    harness.send(Intent::KeepCopyAndSignOut);
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
     harness.send(Intent::SignIn {
         site: "https://other-labs.atlassian.net".to_owned(),
         email: TEST_EMAIL.to_owned(),
         token: TEST_TOKEN.to_owned(),
     });
     open_settings(&harness);
-
     assert!(!settings(&harness).on);
     assert_eq!(saved_folder(&harness), None);
 }
@@ -394,14 +440,15 @@ fn a_ranked_index_is_written_with_no_message() {
 }
 
 #[test]
-fn a_sign_out_during_the_rank_read_lets_it_finish_and_writes_the_ranked_index() {
+fn a_session_expiry_during_the_rank_read_lets_it_finish_and_writes_the_ranked_index() {
     let fake = world_ranked_unlike_the_view();
     let harness = epics(&fake);
     let held = fake.hold(Call::Search);
     turn_on(&harness);
     assert_eq!(harness.folder.text_of(INDEX), None);
 
-    harness.send(Intent::SignOut);
+    fake.refuse_next(Call::SearchEpicRows, 401);
+    harness.send(Intent::Refresh);
     harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
     assert_eq!(harness.folder.text_of(INDEX), None);
     held.release();
@@ -413,7 +460,7 @@ fn a_sign_out_during_the_rank_read_lets_it_finish_and_writes_the_ranked_index() 
 }
 
 #[test]
-fn a_rank_read_that_fails_after_a_sign_out_still_writes_the_index_and_says_so() {
+fn a_rank_read_that_fails_after_a_session_expiry_still_writes_the_index_and_says_so() {
     let failures = [
         JiraError::Unreachable,
         JiraError::Plain {
@@ -429,7 +476,8 @@ fn a_rank_read_that_fails_after_a_sign_out_still_writes_the_index_and_says_so() 
         let held = fake.hold(Call::Search);
         turn_on(&harness);
 
-        harness.send(Intent::SignOut);
+        fake.refuse_next(Call::SearchEpicRows, 401);
+        harness.send(Intent::Refresh);
         harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
         held.release();
         harness.settle();
@@ -438,6 +486,26 @@ fn a_rank_read_that_fails_after_a_sign_out_still_writes_the_index_and_says_so() 
         assert_eq!(index_keys(&harness), listed, "{failure:?}");
         assert!(says_the_index_is_unranked(&harness), "{failure:?}");
     }
+}
+
+#[test]
+fn keep_copy_and_sign_out_during_the_rank_read_drops_the_result() {
+    let fake = world_ranked_unlike_the_view();
+    let harness = epics(&fake);
+    let held = fake.hold(Call::Search);
+    turn_on(&harness);
+    assert_eq!(harness.folder.text_of(INDEX), None);
+
+    harness.send(Intent::SignOut);
+    assert!(main_view(&harness).sign_out_prompt.is_some());
+    harness.send(Intent::KeepCopyAndSignOut);
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    held.release();
+    harness.settle();
+
+    sign_in_view(&harness);
+    assert_eq!(harness.folder.text_of(INDEX), None);
+    assert_eq!(saved_folder(&harness), None);
 }
 
 #[test]
@@ -845,7 +913,7 @@ fn turning_off_enters_deleting_blocks_writes_finishes_cleanly_and_persists_acros
     );
     assert_eq!(deleting.folder, "~/notes/jira");
     assert_eq!(saved_folder(&harness), None);
-    assert_eq!(main_view(&harness).copy_delete_banner, None);
+    assert_eq!(banner_text(&harness), None);
 
     press(&harness);
     harness.send(Intent::ChooseFolder);
@@ -865,7 +933,7 @@ fn turning_off_enters_deleting_blocks_writes_finishes_cleanly_and_persists_acros
     assert_eq!(after.folder, copy::NO_FOLDER);
     assert_eq!(after.focus.target, SettingsTarget::Keep);
     assert!(after.focus.serial > deleting.focus.serial);
-    assert_eq!(main_view(&harness).copy_delete_banner, None);
+    assert_eq!(banner_text(&harness), None);
     assert_eq!(
         harness.folder.deleted(),
         vec![(
@@ -886,7 +954,7 @@ fn turning_off_enters_deleting_blocks_writes_finishes_cleanly_and_persists_acros
     let pane = settings(&relaunched);
     assert_eq!((pane.on, pane.deleting), (false, false));
     assert_eq!(pane.folder, copy::NO_FOLDER);
-    assert_eq!(main_view(&relaunched).copy_delete_banner, None);
+    assert_eq!(banner_text(&relaunched), None);
 }
 
 #[test]
@@ -905,31 +973,31 @@ fn a_failed_deletion_raises_one_banner_and_clears_on_turn_on_turn_off_move_or_re
     assert_eq!(settled.folder, copy::NO_FOLDER);
     assert_eq!(settled.focus.target, SettingsTarget::Keep);
     assert_eq!(
-        main_view(&harness).copy_delete_banner.as_deref(),
+        banner_text(&harness).as_deref(),
         Some(
             "1 file of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder."
         )
     );
     harness.send(Intent::CloseSettings);
-    assert!(main_view(&harness).copy_delete_banner.is_some());
+    assert!(banner_text(&harness).is_some());
 
     open_settings(&harness);
     harness.folder.refuse("/home/ana/full");
     press(&harness);
     pick(&harness, None);
-    assert!(main_view(&harness).copy_delete_banner.is_some());
+    assert!(banner_text(&harness).is_some());
     press(&harness);
     pick(&harness, Some("/home/ana/full"));
-    assert!(main_view(&harness).copy_delete_banner.is_some());
+    assert!(banner_text(&harness).is_some());
 
     press(&harness);
     pick(&harness, Some(NOTES));
-    assert_eq!(main_view(&harness).copy_delete_banner, None);
+    assert_eq!(banner_text(&harness), None);
 
     harness.folder.fail_delete(NOTES, 3);
     press(&harness);
     assert_eq!(
-        main_view(&harness).copy_delete_banner.as_deref(),
+        banner_text(&harness).as_deref(),
         Some(
             "3 files of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder."
         )
@@ -938,27 +1006,27 @@ fn a_failed_deletion_raises_one_banner_and_clears_on_turn_on_turn_off_move_or_re
     let relaunched = harness.relaunch();
     relaunched.settle_until(|snapshot| matches!(snapshot.screen, Screen::Main(_)));
     relaunched.settle();
-    assert_eq!(main_view(&relaunched).copy_delete_banner, None);
+    assert_eq!(banner_text(&relaunched), None);
 
     let harness = epics(&copy_world());
     turn_on(&harness);
     harness.folder.fail_delete(NOTES, 2);
     harness.send(Intent::ChooseFolder);
     pick(&harness, Some(OTHER));
-    assert!(main_view(&harness).copy_delete_banner.is_some());
+    assert!(banner_text(&harness).is_some());
     let held = harness.folder.hold_delete();
     harness.send(Intent::ChooseFolder);
     pick(&harness, Some("/home/ana/work/third"));
-    assert_eq!(main_view(&harness).copy_delete_banner, None);
+    assert_eq!(banner_text(&harness), None);
     held.release();
     harness.settle();
 
     harness.folder.fail_delete("/home/ana/work/third", 2);
     harness.send(Intent::ChooseFolder);
     pick(&harness, Some("/home/ana/work/fourth"));
-    assert!(main_view(&harness).copy_delete_banner.is_some());
+    assert!(banner_text(&harness).is_some());
     press(&harness);
-    assert_eq!(main_view(&harness).copy_delete_banner, None);
+    assert_eq!(banner_text(&harness), None);
 }
 
 #[test]
@@ -1121,7 +1189,7 @@ fn a_failed_deletion_during_move_names_the_old_folder_and_a_refused_move_keeps_t
     assert!(settings(&harness).on);
     assert_eq!(settings(&harness).folder, "~/work/copy");
     assert_eq!(
-        main_view(&harness).copy_delete_banner.as_deref(),
+        banner_text(&harness).as_deref(),
         Some(
             "3 files of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder."
         )
@@ -1144,7 +1212,7 @@ fn a_failed_deletion_during_move_names_the_old_folder_and_a_refused_move_keeps_t
     );
     assert_eq!(refused.focus.target, SettingsTarget::Choose);
     assert_eq!(harness.folder.deleted(), []);
-    assert!(main_view(&harness).copy_delete_banner.is_some());
+    assert!(banner_text(&harness).is_some());
 
     harness.send(Intent::ChooseFolder);
     assert_eq!(settings(&harness).refusal, None);
@@ -1172,7 +1240,7 @@ fn a_stale_background_move_deletion_finishing_after_a_later_turn_off_or_move_rai
     stale_move.release();
     harness.settle();
 
-    assert_eq!(main_view(&harness).copy_delete_banner, None);
+    assert_eq!(banner_text(&harness), None);
 
     let harness = epics(&copy_world());
     turn_on(&harness);
@@ -1187,7 +1255,7 @@ fn a_stale_background_move_deletion_finishing_after_a_later_turn_off_or_move_rai
     first_move.release();
     harness.settle();
 
-    assert_eq!(main_view(&harness).copy_delete_banner, None);
+    assert_eq!(banner_text(&harness), None);
 }
 
 #[test]
@@ -1237,7 +1305,7 @@ fn signing_out_or_closing_settings_mid_deletion_leaves_no_stuck_deleting_state()
 
     assert_eq!(main_view(&harness).settings, None);
     assert_eq!(
-        main_view(&harness).copy_delete_banner.as_deref(),
+        banner_text(&harness).as_deref(),
         Some(
             "2 files of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder."
         )
@@ -1260,7 +1328,7 @@ fn signing_out_or_closing_settings_mid_deletion_leaves_no_stuck_deleting_state()
     open_settings(&harness);
     let after_sign_in = settings(&harness);
     assert_eq!((after_sign_in.on, after_sign_in.deleting), (false, false));
-    assert_eq!(main_view(&harness).copy_delete_banner, None);
+    assert_eq!(banner_text(&harness), None);
 }
 
 #[test]
@@ -1626,4 +1694,702 @@ fn moving_from_child_epics_folder_to_parent_preserves_new_index_on_disk() {
 
     assert!(child_sub.join("epics/index.md").is_file());
     assert!(!parent.path().join("epics").exists());
+}
+
+fn open_palette_with_focus(harness: &CoreHarness, focused: Option<&str>) {
+    harness.send(Intent::Palette(PaletteIntent::Open {
+        context: PaletteContext {
+            focused: focused.map(str::to_owned),
+            ..PaletteContext::default()
+        },
+        mode: PaletteMode::Commands,
+    }));
+}
+
+fn sign_out_from_palette(harness: &CoreHarness, focused: Option<&str>) {
+    open_palette_with_focus(harness, focused);
+    let token = main_view(harness)
+        .palette
+        .as_ref()
+        .unwrap()
+        .list
+        .rows
+        .iter()
+        .find(|row| row.label == "Sign out")
+        .unwrap()
+        .token
+        .clone();
+    harness.send(Intent::Palette(PaletteIntent::Choose { token }));
+}
+
+#[test]
+fn sign_out_with_copy_on_formats_folder_title_and_cancel_returns_focus() {
+    let cases = [
+        (NOTES, "Delete the copy in ~/notes/jira too?"),
+        (
+            "/tmp/outside/jira",
+            "Delete the copy in /tmp/outside/jira too?",
+        ),
+        (
+            "/home/ana2/notes/jira",
+            "Delete the copy in /home/ana2/notes/jira too?",
+        ),
+    ];
+    for (folder, expected_title) in cases {
+        let harness = epics(&copy_world());
+        open_settings(&harness);
+        press(&harness);
+        pick(&harness, Some(folder));
+        harness.folder.clear_written();
+        harness.folder.clear_deleted();
+
+        harness.send(Intent::SignOut);
+        let prompt = main_view(&harness).sign_out_prompt.clone().unwrap();
+        assert_eq!(prompt.title, expected_title);
+        assert!(!prompt.deleting);
+        assert_eq!(saved_folder(&harness).as_deref(), Some(Path::new(folder)));
+        assert_eq!(harness.folder.deleted(), []);
+        assert_eq!(harness.folder.written(), []);
+
+        harness.send(Intent::CancelSignOut);
+        let main = main_view(&harness);
+        assert_eq!(main.sign_out_prompt, None);
+        assert_eq!(
+            main.sign_out_return.as_ref().map(|r| &r.target),
+            Some(&SignOutReturnTarget::Sidebar)
+        );
+        assert!(settings(&harness).on);
+        assert_eq!(saved_folder(&harness).as_deref(), Some(Path::new(folder)));
+        assert_eq!(harness.folder.deleted(), []);
+
+        sign_out_from_palette(&harness, Some("project-CASE-epics"));
+        assert!(main_view(&harness).sign_out_prompt.is_some());
+        harness.send(Intent::CancelSignOut);
+        assert_eq!(
+            main_view(&harness)
+                .sign_out_return
+                .as_ref()
+                .map(|r| &r.target),
+            Some(&SignOutReturnTarget::Control(Some(
+                "project-CASE-epics".to_owned()
+            )))
+        );
+
+        sign_out_from_palette(&harness, None);
+        assert!(main_view(&harness).sign_out_prompt.is_some());
+        harness.send(Intent::CancelSignOut);
+        assert_eq!(
+            main_view(&harness)
+                .sign_out_return
+                .as_ref()
+                .map(|r| &r.target),
+            Some(&SignOutReturnTarget::Control(None))
+        );
+    }
+}
+
+#[test]
+fn keep_copy_and_sign_out_turns_copy_off_preserves_files_and_existing_banner() {
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 2);
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(OTHER));
+    let expected_banner =
+        "2 files of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder.";
+    assert_eq!(banner_text(&harness).as_deref(), Some(expected_banner));
+    let serial_before = banner_serial(&harness);
+    harness.folder.clear_deleted();
+    harness.folder.clear_written();
+
+    harness.send(Intent::SignOut);
+    harness.send(Intent::KeepCopyAndSignOut);
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+
+    assert_eq!(saved_folder(&harness), None);
+    assert_eq!(harness.folder.deleted(), []);
+    assert_eq!(harness.folder.written(), []);
+    assert_eq!(banner_text(&harness).as_deref(), Some(expected_banner));
+    assert_eq!(banner_serial(&harness), serial_before);
+
+    harness.sign_in();
+    assert_eq!(banner_text(&harness).as_deref(), Some(expected_banner));
+    assert_eq!(banner_serial(&harness), serial_before);
+    open_settings(&harness);
+    assert!(!settings(&harness).on);
+}
+
+#[test]
+fn keep_copy_and_sign_out_refused_by_keychain_keeps_copy_on_and_shows_message() {
+    let harness = CoreHarness::builder()
+        .jira(copy_world())
+        .keychain(KeychainMode::RefusesDelete)
+        .start();
+    harness.sign_in();
+    turn_on(&harness);
+    harness.folder.clear_deleted();
+
+    harness.send(Intent::SignOut);
+    harness.send(Intent::KeepCopyAndSignOut);
+    harness.settle();
+
+    let main = main_view(&harness);
+    assert_eq!(main.sign_out_prompt, None);
+    assert_eq!(
+        message_text(&harness).as_deref(),
+        Some(copy::SIGN_OUT_REFUSED)
+    );
+    assert!(settings(&harness).on);
+    assert_eq!(saved_folder(&harness).as_deref(), Some(Path::new(NOTES)));
+    assert_eq!(harness.folder.deleted(), []);
+}
+
+#[test]
+fn delete_copy_and_sign_out_blocks_other_actions_clears_old_banner_and_deletes_only_apps_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = Core::start(Ports {
+        connector: Arc::new(FakeConnector::new(copy_world())),
+        credentials: Arc::new(FakeCredentialStore::new(KeychainMode::Works)),
+        config: Arc::new(MemoryConfig::new()),
+        copy_folder: Arc::new(DiskCopyFolder::new()),
+        clock: Arc::new(ManualClock::new()),
+        overrides: DebugOverrides::default(),
+    });
+    let events = handle.events();
+    settle_core(&handle, || 0);
+    handle.send(Intent::SignIn {
+        site: TEST_SITE.to_owned(),
+        email: TEST_EMAIL.to_owned(),
+        token: TEST_TOKEN.to_owned(),
+    });
+    settle_core(&handle, || 0);
+    handle.send(Intent::OpenSettings);
+    settle_core(&handle, || 0);
+    handle.send(Intent::PressKeepCopy);
+    settle_core(&handle, || 0);
+    let serial = expect_pick_serial(&events);
+    let clean_dir = dir.path().join("clean");
+    fs::create_dir(&clean_dir).unwrap();
+    handle.send(Intent::FolderPicked {
+        serial,
+        folder: Some(clean_dir.clone()),
+    });
+    settle_core(&handle, || 0);
+    assert!(clean_dir.join("epics/index.md").is_file());
+
+    let foreign_after = clean_dir.join("personal.txt");
+    fs::write(&foreign_after, "do not touch").unwrap();
+
+    handle.send(Intent::SignOut);
+    settle_core(&handle, || 0);
+    handle.send(Intent::DeleteCopyAndSignOut);
+    settle_core(&handle, || 0);
+
+    assert!(matches!(handle.latest().screen, Screen::SignIn(_)));
+    assert!(!clean_dir.join("epics").exists());
+    assert_eq!(fs::read_to_string(&foreign_after).unwrap(), "do not touch");
+
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 2);
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(OTHER));
+    assert!(banner_text(&harness).is_some());
+    harness.folder.clear_written();
+
+    let held = harness.folder.hold_delete();
+    harness.send(Intent::SignOut);
+    harness.send(Intent::DeleteCopyAndSignOut);
+
+    let prompt = main_view(&harness).sign_out_prompt.clone().unwrap();
+    assert!(prompt.deleting);
+    assert_eq!(banner_text(&harness), None);
+    assert_eq!(saved_folder(&harness), None);
+    assert_eq!(harness.folder.written(), []);
+
+    harness.send(Intent::CancelSignOut);
+    harness.send(Intent::KeepCopyAndSignOut);
+    harness.send(Intent::DeleteCopyAndSignOut);
+    harness.send(Intent::SignOut);
+    open_palette_with_focus(&harness, Some("sign-out"));
+    assert_eq!(main_view(&harness).palette, None);
+    assert!(
+        main_view(&harness)
+            .sign_out_prompt
+            .as_ref()
+            .unwrap()
+            .deleting
+    );
+
+    held.release();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    assert_eq!(banner_text(&harness), None);
+    assert_eq!(harness.folder.written(), []);
+}
+
+#[test]
+fn delete_copy_and_sign_out_failure_shows_banner_across_sign_in_and_clears_on_turn_on_or_relaunch()
+{
+    let cases = [
+        (
+            NOTES,
+            1,
+            "1 file of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder.",
+        ),
+        (
+            NOTES,
+            3,
+            "3 files of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder.",
+        ),
+        (
+            "/tmp/outside/jira",
+            2,
+            "2 files of the copy in /tmp/outside/jira couldn't be deleted. Delete them from the folder.",
+        ),
+    ];
+    for (folder, count, expected_banner) in cases {
+        let harness = epics(&copy_world());
+        open_settings(&harness);
+        press(&harness);
+        pick(&harness, Some(folder));
+        harness.folder.fail_delete(folder, count);
+
+        harness.send(Intent::SignOut);
+        harness.send(Intent::DeleteCopyAndSignOut);
+        harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+
+        let sign_in_serial = banner_serial(&harness);
+        assert!(sign_in_serial.is_some_and(|serial| serial > 0));
+        assert_eq!(banner_text(&harness).as_deref(), Some(expected_banner));
+
+        harness.sign_in();
+        assert_eq!(banner_text(&harness).as_deref(), Some(expected_banner));
+        assert_eq!(banner_serial(&harness), sign_in_serial);
+
+        let relaunched = harness.relaunch();
+        assert_eq!(banner_text(&relaunched), None);
+    }
+
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 2);
+    harness.send(Intent::SignOut);
+    harness.send(Intent::DeleteCopyAndSignOut);
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    harness.sign_in();
+    assert!(banner_text(&harness).is_some());
+    open_settings(&harness);
+    press(&harness);
+    pick(&harness, Some(OTHER));
+    assert_eq!(banner_text(&harness), None);
+}
+
+#[test]
+fn delete_copy_and_sign_out_refused_by_keychain_leaves_copy_off_and_shows_banner_on_main() {
+    let harness = CoreHarness::builder()
+        .jira(copy_world())
+        .keychain(KeychainMode::RefusesDelete)
+        .start();
+    harness.sign_in();
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 2);
+
+    harness.send(Intent::SignOut);
+    harness.send(Intent::DeleteCopyAndSignOut);
+    harness.settle();
+
+    let main = main_view(&harness);
+    assert_eq!(main.sign_out_prompt, None);
+    assert_eq!(
+        message_text(&harness).as_deref(),
+        Some(copy::SIGN_OUT_REFUSED)
+    );
+    assert!(!settings(&harness).on);
+    assert_eq!(saved_folder(&harness), None);
+    assert_eq!(
+        banner_text(&harness).as_deref(),
+        Some(
+            "2 files of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder."
+        )
+    );
+}
+
+#[test]
+fn sign_out_while_choosing_or_judging_on_opens_prompt_and_discards_pick() {
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    let held_judge = harness.folder.hold_judge();
+    harness.send(Intent::ChooseFolder);
+    let live_serial = harness.pick_serial();
+    harness.send(Intent::FolderPicked {
+        serial: live_serial,
+        folder: Some(PathBuf::from(OTHER)),
+    });
+
+    harness.send(Intent::SignOut);
+    assert!(main_view(&harness).sign_out_prompt.is_some());
+    harness.send(Intent::KeepCopyAndSignOut);
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    held_judge.release();
+    harness.settle();
+
+    assert_eq!(saved_folder(&harness), None);
+    assert_eq!(harness.folder.deleted(), []);
+    harness.sign_in();
+    open_settings(&harness);
+    assert!(!settings(&harness).on);
+}
+
+#[test]
+fn sign_out_with_copy_off_choosing_or_settings_deleting_skips_prompt_and_preserves_banner() {
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 2);
+    press(&harness);
+    let expected_banner =
+        "2 files of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder.";
+    assert_eq!(banner_text(&harness).as_deref(), Some(expected_banner));
+
+    harness.send(Intent::SignOut);
+    assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
+    assert_eq!(banner_text(&harness).as_deref(), Some(expected_banner));
+
+    harness.sign_in();
+    open_settings(&harness);
+    press(&harness);
+    harness.send(Intent::SignOut);
+    assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
+
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 2);
+    let held_delete = harness.folder.hold_delete();
+    harness.send(Intent::PressKeepCopy);
+    assert!(settings(&harness).deleting);
+
+    harness.send(Intent::SignOut);
+    assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
+    held_delete.release();
+    harness.settle();
+
+    assert_eq!(banner_text(&harness), None);
+    harness.sign_in();
+    open_settings(&harness);
+    assert!(!settings(&harness).on);
+    assert!(!settings(&harness).deleting);
+}
+
+#[test]
+fn session_expiry_during_prompt_or_deleting_skips_prompt_and_preserves_banner() {
+    let fake = copy_world();
+    let harness = epics(&fake);
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 2);
+    harness.send(Intent::ChooseFolder);
+    pick(&harness, Some(OTHER));
+    let expected_banner =
+        "2 files of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder.";
+    assert_eq!(banner_text(&harness).as_deref(), Some(expected_banner));
+
+    fake.refuse_next(Call::SearchEpicRows, 401);
+    let held_401 = fake.hold(Call::SearchEpicRows);
+    harness.send_without_settling(Intent::Refresh);
+    harness.send(Intent::SignOut);
+    assert!(main_view(&harness).sign_out_prompt.is_some());
+    held_401.release();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    assert_eq!(banner_text(&harness).as_deref(), Some(expected_banner));
+    harness.sign_in();
+    open_settings(&harness);
+    assert!(settings(&harness).on);
+
+    let fake = copy_world();
+    let harness = epics(&fake);
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 2);
+    let held_delete = harness.folder.hold_delete();
+    fake.refuse_next(Call::SearchEpicRows, 401);
+    let held_401 = fake.hold(Call::SearchEpicRows);
+    harness.send_without_settling(Intent::Refresh);
+    harness.send(Intent::SignOut);
+    harness.send(Intent::DeleteCopyAndSignOut);
+    assert!(
+        main_view(&harness)
+            .sign_out_prompt
+            .as_ref()
+            .unwrap()
+            .deleting
+    );
+    held_401.release();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    held_delete.release();
+    harness.settle();
+    assert_eq!(banner_text(&harness).as_deref(), Some(expected_banner));
+    assert_eq!(saved_folder(&harness), None);
+
+    let fake = copy_world();
+    let harness = epics(&fake);
+    turn_on(&harness);
+    harness.folder.clear_deleted();
+    let held_token = harness.keychain.hold(StoreOp::Delete);
+    fake.refuse_next(Call::SearchEpicRows, 401);
+    let held_401 = fake.hold(Call::SearchEpicRows);
+    harness.send_without_settling(Intent::Refresh);
+    harness.send(Intent::SignOut);
+    harness.send(Intent::KeepCopyAndSignOut);
+    assert!(main_view(&harness).signing_out);
+    held_401.release();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    held_token.release();
+    harness.settle();
+    assert_eq!(saved_folder(&harness), None);
+    assert_eq!(harness.folder.deleted(), []);
+    harness.sign_in();
+    open_settings(&harness);
+    assert!(!settings(&harness).on);
+
+    let fake = copy_world();
+    let harness = epics(&fake);
+    turn_on(&harness);
+    harness.folder.fail_delete(NOTES, 2);
+    let held_token = harness.keychain.hold(StoreOp::Delete);
+    fake.refuse_next(Call::SearchEpicRows, 401);
+    let held_401 = fake.hold(Call::SearchEpicRows);
+    harness.send_without_settling(Intent::Refresh);
+    harness.send(Intent::SignOut);
+    harness.send(Intent::DeleteCopyAndSignOut);
+    assert!(main_view(&harness).signing_out);
+    held_401.release();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    held_token.release();
+    harness.settle();
+    assert_eq!(banner_text(&harness).as_deref(), Some(expected_banner));
+}
+
+#[test]
+fn in_flight_folder_pick_and_judge_drop_during_sign_out_prompt_and_signing_out() {
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    harness.send(Intent::ChooseFolder);
+    let serial = harness.pick_serial();
+    harness.send(Intent::SignOut);
+    assert!(main_view(&harness).sign_out_prompt.is_some());
+    harness.folder.clear_deleted();
+    harness.send(Intent::FolderPicked {
+        serial,
+        folder: Some(PathBuf::from(OTHER)),
+    });
+    harness.settle();
+    assert_eq!(
+        main_view(&harness).sign_out_prompt.as_ref().unwrap().title,
+        "Delete the copy in ~/notes/jira too?"
+    );
+    harness.send(Intent::KeepCopyAndSignOut);
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    assert_eq!(harness.folder.deleted(), []);
+    assert_eq!(saved_folder(&harness), None);
+
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+    let held_judge = harness.folder.hold_judge();
+    harness.send(Intent::ChooseFolder);
+    let serial = harness.pick_serial();
+    harness.send_without_settling(Intent::FolderPicked {
+        serial,
+        folder: Some(PathBuf::from(OTHER)),
+    });
+    harness.send(Intent::SignOut);
+    harness.folder.clear_deleted();
+    let held_token = harness.keychain.hold(StoreOp::Delete);
+    harness.send(Intent::KeepCopyAndSignOut);
+    assert!(main_view(&harness).signing_out);
+    held_judge.release();
+    harness.settle_until(|_| harness.waits_only_on(1));
+    held_token.release();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    assert_eq!(harness.folder.deleted(), []);
+    assert_eq!(saved_folder(&harness), None);
+
+    let harness = epics(&copy_world());
+    open_settings(&harness);
+    press(&harness);
+    let serial = harness.pick_serial();
+    let held_token = harness.keychain.hold(StoreOp::Delete);
+    harness.send(Intent::SignOut);
+    assert!(main_view(&harness).signing_out);
+    harness.send(Intent::FolderPicked {
+        serial,
+        folder: Some(PathBuf::from(NOTES)),
+    });
+    held_token.release();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    assert_eq!(saved_folder(&harness), None);
+    harness.sign_in();
+    open_settings(&harness);
+    assert!(!settings(&harness).on);
+}
+
+#[test]
+fn non_prompt_intents_blocked_while_prompt_open_and_copy_settings_blocked_while_signing_out() {
+    let fake = copy_world();
+    let harness = epics(&fake);
+    turn_on(&harness);
+    harness.folder.clear_deleted();
+    let refreshes_before = requests_of(&harness, Call::SearchEpicRows).len();
+
+    harness.send(Intent::SignOut);
+    assert!(main_view(&harness).sign_out_prompt.is_some());
+    harness.send(Intent::PressKeepCopy);
+    harness.send(Intent::ChooseFolder);
+    harness.send(Intent::Refresh);
+    open_palette_with_focus(&harness, Some("settings"));
+    harness.send(Intent::Palette(PaletteIntent::Chord {
+        mode: PaletteMode::Commands,
+    }));
+    harness.send(Intent::SignOut);
+
+    assert!(main_view(&harness).sign_out_prompt.is_some());
+    assert_eq!(main_view(&harness).palette, None);
+    assert_eq!(harness.folder.deleted(), []);
+    assert_eq!(
+        requests_of(&harness, Call::SearchEpicRows).len(),
+        refreshes_before
+    );
+
+    let held_token = harness.keychain.hold(StoreOp::Delete);
+    harness.send(Intent::KeepCopyAndSignOut);
+    assert!(main_view(&harness).signing_out);
+    harness.send(Intent::PressKeepCopy);
+    harness.send(Intent::ChooseFolder);
+    assert_eq!(harness.folder.deleted(), []);
+    held_token.release();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    assert_eq!(harness.folder.deleted(), []);
+    assert_eq!(saved_folder(&harness), None);
+}
+
+#[test]
+fn sign_out_return_cleared_on_second_sign_out_and_keep_or_delete_copy() {
+    let harness = epics(&copy_world());
+    turn_on(&harness);
+
+    harness.send(Intent::SignOut);
+    harness.send(Intent::CancelSignOut);
+    assert_eq!(
+        main_view(&harness)
+            .sign_out_return
+            .as_ref()
+            .map(|r| &r.target),
+        Some(&SignOutReturnTarget::Sidebar)
+    );
+
+    harness.send(Intent::SignOut);
+    assert!(main_view(&harness).sign_out_prompt.is_some());
+    assert_eq!(main_view(&harness).sign_out_return, None);
+
+    harness.send(Intent::CancelSignOut);
+    assert!(main_view(&harness).sign_out_return.is_some());
+    sign_out_from_palette(&harness, Some("settings"));
+    assert_eq!(main_view(&harness).sign_out_return, None);
+    harness.send(Intent::CancelSignOut);
+    assert!(main_view(&harness).sign_out_return.is_some());
+    harness.send(Intent::PressKeepCopy);
+    harness.settle();
+    let held_token = harness.keychain.hold(StoreOp::Delete);
+    harness.send(Intent::SignOut);
+    assert!(main_view(&harness).signing_out);
+    assert_eq!(main_view(&harness).sign_out_prompt, None);
+    assert_eq!(main_view(&harness).sign_out_return, None);
+    held_token.release();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+
+    harness.sign_in();
+    turn_on(&harness);
+    harness.send(Intent::SignOut);
+    harness.send(Intent::CancelSignOut);
+    assert!(main_view(&harness).sign_out_return.is_some());
+    harness.send(Intent::SignOut);
+    let held_token = harness.keychain.hold(StoreOp::Delete);
+    harness.send(Intent::KeepCopyAndSignOut);
+    assert!(main_view(&harness).signing_out);
+    assert_eq!(main_view(&harness).sign_out_return, None);
+    held_token.release();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+
+    harness.sign_in();
+    turn_on(&harness);
+    harness.send(Intent::SignOut);
+    harness.send(Intent::CancelSignOut);
+    assert!(main_view(&harness).sign_out_return.is_some());
+    let held_delete = harness.folder.hold_delete();
+    harness.send(Intent::SignOut);
+    assert_eq!(main_view(&harness).sign_out_return, None);
+    harness.send(Intent::DeleteCopyAndSignOut);
+    assert!(
+        main_view(&harness)
+            .sign_out_prompt
+            .as_ref()
+            .is_some_and(|p| p.deleting)
+    );
+    assert_eq!(main_view(&harness).sign_out_return, None);
+    held_delete.release();
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+}
+
+#[test]
+fn pending_palette_pick_does_not_settle_while_sign_out_prompt_is_open() {
+    use j4m_core::snapshot::{PaneBody, PropertyControl};
+
+    let fake = copy_world();
+    let harness = project_open(&fake, "CASE");
+    harness.settle_until(
+        |snapshot| matches!(&snapshot.screen, Screen::Main(main) if main.issues.is_some()),
+    );
+    harness.settle();
+    turn_on(&harness);
+    harness.send(Intent::CloseSettings);
+    let key = support::row_keys(&harness).into_iter().next().unwrap();
+
+    for token in ["change-status", "change-priority"] {
+        let held_read = fake.hold(Call::ReadIssue);
+        harness.send(Intent::SelectIssue { key: key.clone() });
+        open_palette_with_focus(&harness, Some("issue-list"));
+        harness.send(Intent::Palette(PaletteIntent::Choose {
+            token: token.to_owned(),
+        }));
+        harness.send(Intent::SignOut);
+        assert!(main_view(&harness).sign_out_prompt.is_some());
+        held_read.release();
+        harness.settle();
+
+        let main = main_view(&harness);
+        assert!(main.sign_out_prompt.is_some());
+        let pane = main.pane.as_ref().unwrap();
+        assert_eq!(pane.status_ask, 0, "token {token}");
+        let PaneBody::Shown { properties, .. } = &pane.body else {
+            panic!(
+                "expected read issue body to load for {token}, got {:?}",
+                pane.body
+            );
+        };
+        assert!(properties.list.is_none(), "token {token}");
+        assert!(
+            properties
+                .rows
+                .iter()
+                .all(|row| !matches!(row.control, PropertyControl::Open { .. })),
+            "token {token}"
+        );
+        harness.send(Intent::CancelSignOut);
+        harness.send(Intent::ClosePane);
+        harness.settle();
+    }
+}
+
+#[test]
+fn palette_sign_out_with_copy_off_skips_prompt() {
+    let harness = epics(&copy_world());
+    sign_out_from_palette(&harness, Some("settings"));
+    harness.settle_until(|snapshot| matches!(snapshot.screen, Screen::SignIn(_)));
+    assert!(matches!(harness.snapshot().screen, Screen::SignIn(_)));
 }

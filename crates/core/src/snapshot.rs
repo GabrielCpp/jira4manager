@@ -13,9 +13,16 @@ pub use crate::state::value_filters::{EpicGroup, LabelMode, Pill};
 pub use crate::state::create::{DESCRIPTION_TARGET, SUBMIT_TARGET, SUMMARY_TARGET};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyDeleteBannerView {
+    pub serial: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub screen: Screen,
     pub message: Option<MessageView>,
+    pub copy_delete_banner: Option<CopyDeleteBannerView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +42,24 @@ pub struct SignInView {
     pub checking: bool,
     pub form_revision: u64,
     pub token_reset: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignOutPromptView {
+    pub title: String,
+    pub deleting: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignOutReturnTarget {
+    Sidebar,
+    Control(Option<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignOutReturn {
+    pub serial: u64,
+    pub target: SignOutReturnTarget,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,7 +151,8 @@ pub struct MainView {
     pub palette: Option<PaletteView>,
     pub settings: Option<SettingsView>,
     pub settings_return: u64,
-    pub copy_delete_banner: Option<String>,
+    pub sign_out_prompt: Option<SignOutPromptView>,
+    pub sign_out_return: Option<SignOutReturn>,
 }
 
 impl MainView {
@@ -1600,6 +1626,9 @@ pub enum Intent {
         key: String,
     },
     SignOut,
+    CancelSignOut,
+    KeepCopyAndSignOut,
+    DeleteCopyAndSignOut,
     Palette(PaletteIntent),
 }
 

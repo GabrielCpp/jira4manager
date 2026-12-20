@@ -13,34 +13,16 @@ use j4m_app::folder_picker::{FolderPicker, PipePicker, SystemPicker};
 use j4m_app::strings;
 use j4m_app::views::header::MENU_ID;
 use j4m_core::{DebugOverrides, Intent, copy};
-use jira_api::local_jira::FakeJira;
-use jira_api::scenario::large_epics;
 
 use support::epics::focus_is;
+use support::kept_copy::{BANNER, NOTES, OTHER, answer, assert_delete_banner, signed_in, turn_on};
 use support::{Ui, some};
 
 const SWITCH: &str = "settings-keep-copy";
 const CHOOSE: &str = "settings-choose-folder";
-const NOTES: &str = "/home/ana/notes/jira";
-
-fn world() -> FakeJira {
-    let fake = FakeJira::mockup_world();
-    large_epics(&fake, "CASE", 3, 2);
-    fake
-}
-
-fn signed_in(cx: &mut TestAppContext) -> Ui<'_> {
-    Ui::signed_in_with(cx, &world())
-}
 
 fn open(ui: &mut Ui<'_>) {
     ui.click("settings");
-}
-
-fn answer(ui: &mut Ui<'_>, folder: Option<&str>) {
-    ui.rig.picker.answer(folder);
-    ui.cx.run_until_parked();
-    ui.settle();
 }
 
 fn shown(ui: &mut Ui<'_>) -> Vec<&'static str> {
@@ -515,14 +497,8 @@ fn the_picker_is_the_system_dialog_unless_a_pipe_is_named(cx: &mut TestAppContex
     assert_eq!(cx.foreground_executor().block_test(system), None);
 }
 
-const OTHER: &str = "/home/ana/work/copy";
-const BANNER: &str = "copy-delete-banner";
-
 fn turn_on_in_ui(ui: &mut Ui<'_>) {
-    open(ui);
-    ui.click(SWITCH);
-    answer(ui, Some(NOTES));
-    assert_eq!(ui.node(SWITCH).toggled, Some(true));
+    turn_on(ui, NOTES);
 }
 
 #[gpui::test]
@@ -607,21 +583,17 @@ fn a_failed_deletion_banner_stays_outside_settings_and_clears_on_next_copy_actio
     assert_eq!(ui.label("settings-folder"), copy::NO_FOLDER);
     assert_eq!(shown(&mut ui), ["settings-nothing-kept"]);
 
-    let banner = ui.node(BANNER);
-    assert_eq!(banner.role, Role::Alert);
-    assert_eq!(banner.live, Some(Live::Assertive));
-    assert!(banner.focus.is_none());
-    assert!(banner.handler.is_none());
+    assert_delete_banner(
+        &mut ui,
+        Some(Live::Assertive),
+        "1 file of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder.",
+    );
     let header = ui.bounds("header");
     let banner_bounds = ui.bounds(BANNER);
     let pane_bounds = ui.bounds("settings-pane");
     assert!(
         banner_bounds.top() >= header.bottom() && banner_bounds.right() <= pane_bounds.left(),
         "copy-delete-banner {banner_bounds:?} must sit below header {header:?} and outside settings-pane {pane_bounds:?}"
-    );
-    assert_eq!(
-        ui.label(BANNER),
-        "1 file of the copy in ~/notes/jira couldn't be deleted. Delete them from the folder."
     );
     focus_is(&mut ui, SWITCH);
 

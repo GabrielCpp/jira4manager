@@ -48,6 +48,7 @@ pub mod session;
 pub mod settings;
 pub mod shell;
 pub mod sidebar;
+pub mod sign_out_prompt;
 pub mod status_change;
 pub mod tick_picker;
 pub mod type_picker;

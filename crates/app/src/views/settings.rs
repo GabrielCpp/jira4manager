@@ -20,6 +20,7 @@ pub const PANE_ID: &str = "settings-pane";
 pub const CLOSE_ID: &str = "settings-close";
 pub const SWITCH_ID: &str = "settings-keep-copy";
 pub const CHOOSE_ID: &str = "settings-choose-folder";
+pub const FOLDER_ID: &str = "settings-folder";
 pub const PREFIX: &str = "settings-";
 
 pub struct Host {
@@ -104,7 +105,7 @@ pub fn render(
                 .as_deref()
                 .map(|refusal| alert("settings-refused", refusal, cx)),
         )
-        .child(widget::field_label("settings-folder", strings::FOLDER))
+        .child(widget::field_label(FOLDER_ID, strings::FOLDER))
         .child(
             h_flex()
                 .flex_wrap()
@@ -117,7 +118,7 @@ pub fn render(
                         .on_click(press(handle, CHOOSE_ID, Intent::ChooseFolder)),
                 )
                 .child(
-                    note("settings-folder", Role::Label, &view.folder)
+                    note(FOLDER_ID, Role::Label, &view.folder)
                         .min_w_0()
                         .text_sm(),
                 ),

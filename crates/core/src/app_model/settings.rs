@@ -34,9 +34,15 @@ impl AppModel {
                 Vec::new()
             }
             Intent::PressKeepCopy => {
+                if self.signing_out {
+                    return Vec::new();
+                }
                 self.act_on_copy(SettingsTarget::Keep, AppModel::turn_off_copy)
             }
             Intent::ChooseFolder => {
+                if self.signing_out {
+                    return Vec::new();
+                }
                 self.act_on_copy(SettingsTarget::Choose, AppModel::choose_folder_while_on)
             }
             _ => Vec::new(),

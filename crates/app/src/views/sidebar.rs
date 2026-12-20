@@ -15,6 +15,7 @@ pub const WIDTH: f32 = 240.;
 pub type Chosen = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub const SETTINGS_ID: &str = "settings";
+pub const SIGN_OUT_ID: &str = "sign-out";
 
 #[derive(Debug, Default)]
 pub struct Drawer {
@@ -75,13 +76,22 @@ impl Drawer {
         a11y::focus(MENU_ID, window, cx);
     }
 
-    pub fn follow(&mut self, before: Option<&MainView>, after: Option<&MainView>) {
+    pub fn follow(
+        &mut self,
+        before: Option<&MainView>,
+        after: Option<&MainView>,
+        suppress_focus: bool,
+    ) {
         let moved = match (before, after) {
             (Some(before), Some(after)) => place(before) != place(after),
             _ => true,
         };
         if moved {
             self.hide();
+        }
+        if suppress_focus {
+            self.hide();
+            return;
         }
         let (Some(before), Some(after)) = (before, after) else {
             return;
@@ -107,10 +117,17 @@ impl Drawer {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignOutState {
+    Ready,
+    DeletingCopy,
+    SigningOut,
+}
+
 pub struct Sidebar<'a> {
     pub projects: &'a ProjectsView,
     pub view: ViewKind,
-    pub signing_out: bool,
+    pub sign_out: SignOutState,
     pub settings_open: bool,
     pub chosen: Option<Chosen>,
 }
@@ -168,15 +185,13 @@ pub fn view_id(key: &str, view: ViewKind) -> String {
     format!("project-{key}-{name}")
 }
 
-pub fn render(sidebar: Sidebar, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
-    let Sidebar {
-        projects,
-        view,
-        signing_out,
-        settings_open,
-        chosen,
-    } = sidebar;
-    let _scope = a11y::enter("sidebar");
+fn project_list(
+    projects: &ProjectsView,
+    view: ViewKind,
+    chosen: Option<&Chosen>,
+    handle: &Rc<CoreHandle>,
+    cx: &App,
+) -> impl IntoElement {
     let mut list = select("project-list", strings::PROJECT_LIST).gap_1();
     match projects {
         ProjectsView::Loading => {
@@ -194,7 +209,7 @@ pub fn render(sidebar: Sidebar, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoE
                     .selected(entry.current)
                     .on_click(choose(
                         handle,
-                        chosen.as_ref(),
+                        chosen,
                         Intent::SelectProject {
                             key: entry.key.clone(),
                         },
@@ -214,11 +229,7 @@ pub fn render(sidebar: Sidebar, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoE
                     for kind in ViewKind::ALL {
                         let item = row(&view_id(&entry.key, kind), kind.name())
                             .selected(kind == view)
-                            .on_click(choose(
-                                handle,
-                                chosen.as_ref(),
-                                Intent::ShowView { view: kind },
-                            ))
+                            .on_click(choose(handle, chosen, Intent::ShowView { view: kind }))
                             .pl_6()
                             .pr_2()
                             .py_1()
@@ -242,6 +253,24 @@ pub fn render(sidebar: Sidebar, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoE
             list = list.child(note("projects-none", Role::Status, copy::NO_PROJECT));
         }
     }
+    list
+}
+
+pub fn render(sidebar: Sidebar, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoElement {
+    let Sidebar {
+        projects,
+        view,
+        sign_out,
+        settings_open,
+        chosen,
+    } = sidebar;
+    let (sign_out_label, sign_out_busy) = match sign_out {
+        SignOutState::Ready => (strings::SIGN_OUT, false),
+        SignOutState::DeletingCopy => (strings::SIGN_OUT, true),
+        SignOutState::SigningOut => (strings::SIGNING_OUT, true),
+    };
+    let _scope = a11y::enter("sidebar");
+    let list = project_list(projects, view, chosen.as_ref(), handle, cx);
     v_flex()
         .w(gpui::px(WIDTH))
         .flex_none()
@@ -259,13 +288,10 @@ pub fn render(sidebar: Sidebar, handle: &Rc<CoreHandle>, cx: &App) -> impl IntoE
                 .on_click(choose(handle, chosen.as_ref(), Intent::OpenSettings)),
         )
         .child(
-            button("sign-out", strings::SIGN_OUT)
-                .label(if signing_out {
-                    strings::SIGNING_OUT
-                } else {
-                    strings::SIGN_OUT
-                })
-                .disabled(signing_out)
+            button(SIGN_OUT_ID, strings::SIGN_OUT)
+                .label(sign_out_label)
+                .pending(sign_out_busy)
+                .disabled(sign_out_busy)
                 .on_click(choose(handle, chosen.as_ref(), Intent::SignOut)),
         )
 }

@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -56,6 +56,7 @@ use crate::views::refused_filter;
 use crate::views::session::Form;
 use crate::views::settings;
 use crate::views::sidebar::Sidebar;
+use crate::views::sign_out_prompt;
 use crate::views::tick_picker::PickerControls as TickControls;
 use crate::views::value_pills::{self, Bar, FocusTarget, LabelPress, Pending, PillControls};
 use crate::views::windowed;
@@ -72,6 +73,18 @@ const TOAST_BOTTOM: f32 = 18.;
 const SCRIM_ID: &str = "sidebar-scrim";
 const TOAST_PRIORITY: usize = 3;
 const PICKER_INSET: f32 = 32.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BannerScreen {
+    Main,
+    SignIn,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BannerLive {
+    On(BannerScreen),
+    Silent,
+}
 
 pub struct Shell {
     handle: Rc<CoreHandle>,
@@ -125,7 +138,65 @@ pub struct Shell {
     drawer: sidebar::Drawer,
     bodies: Bodies,
     pane_focus: PaneFocus,
+    banner_live: Option<(u64, BannerLive)>,
+    sign_out_prompt: SignOutPromptState,
     _subscriptions: Vec<Subscription>,
+}
+
+struct SignOutPromptState {
+    focus: FocusHandle,
+    pending_focus: Cell<bool>,
+    pending_return: RefCell<Option<j4m_core::snapshot::SignOutReturnTarget>>,
+    return_serial: u64,
+}
+
+impl SignOutPromptState {
+    fn new(cx: &mut Context<Shell>) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            pending_focus: Cell::default(),
+            pending_return: RefCell::default(),
+            return_serial: 0,
+        }
+    }
+
+    fn apply(&mut self, main: Option<&MainView>, prompt_was_open: bool) {
+        let Some(main) = main else {
+            self.pending_focus.set(false);
+            *self.pending_return.borrow_mut() = None;
+            return;
+        };
+        if main.sign_out_prompt.is_some() {
+            if !prompt_was_open {
+                self.pending_focus.set(true);
+            }
+            *self.pending_return.borrow_mut() = None;
+            if let Some(ret) = &main.sign_out_return {
+                self.return_serial = ret.serial;
+            }
+            return;
+        }
+        self.pending_focus.set(false);
+        match &main.sign_out_return {
+            Some(ret) if ret.serial != self.return_serial => {
+                self.return_serial = ret.serial;
+                *self.pending_return.borrow_mut() = Some(ret.target.clone());
+            }
+            Some(_) => {}
+            None => {
+                *self.pending_return.borrow_mut() = None;
+            }
+        }
+    }
+
+    fn blocks_background_focus(&self, main: Option<&MainView>) -> bool {
+        self.pending_return.borrow().is_some()
+            || main.is_some_and(|main| main.sign_out_prompt.is_some())
+    }
+
+    fn needs_focus_after_frame(&self, main: Option<&MainView>) -> bool {
+        self.pending_focus.get() || self.blocks_background_focus(main)
+    }
 }
 
 impl Shell {
@@ -146,26 +217,8 @@ impl Shell {
         let (pill_search, people_search) =
             Self::search_inputs(&handle, &mut subscriptions, window, cx);
         let palette = PaletteState::new(&handle, &mut subscriptions, window, cx);
-        let create_summary = cx.new(|cx| InputState::new(window, cx).placeholder(strings::SUMMARY));
-        let create_description = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(4, 10)
-                .placeholder(strings::markdown_hint(strings::DESCRIPTION))
-        });
-        subscriptions.push(Self::subscribe_text(
-            &create_summary,
-            &handle,
-            window,
-            cx,
-            |text| Intent::SetCreateSummary { text },
-        ));
-        subscriptions.push(Self::subscribe_description(
-            &create_description,
-            &handle,
-            window,
-            cx,
-        ));
-        let create_inputs = CreateInputs::new(&handle, window, cx);
+        let (create_summary, create_description, create_inputs) =
+            Self::create_fields(&handle, &mut subscriptions, window, cx);
         let title = cx.new(|cx| InputState::new(window, cx));
         subscriptions.push(Self::subscribe_title(&title, window, cx));
         let (properties, property_subscriptions) = PropertyControls::new(&handle, window, cx);
@@ -231,11 +284,42 @@ impl Shell {
             drawer: sidebar::Drawer::default(),
             bodies: Bodies::default(),
             pane_focus: PaneFocus::default(),
+            banner_live: None,
+            sign_out_prompt: SignOutPromptState::new(cx),
             _subscriptions: subscriptions,
         };
         shell.sync_form(window, cx);
         Self::watch(&shell.handle, window, cx);
         shell
+    }
+
+    fn create_fields(
+        handle: &Rc<CoreHandle>,
+        subscriptions: &mut Vec<Subscription>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<InputState>, Entity<TextareaState>, CreateInputs) {
+        let create_summary = cx.new(|cx| InputState::new(window, cx).placeholder(strings::SUMMARY));
+        let create_description = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(4, 10)
+                .placeholder(strings::markdown_hint(strings::DESCRIPTION))
+        });
+        subscriptions.push(Self::subscribe_text(
+            &create_summary,
+            handle,
+            window,
+            cx,
+            |text| Intent::SetCreateSummary { text },
+        ));
+        subscriptions.push(Self::subscribe_description(
+            &create_description,
+            handle,
+            window,
+            cx,
+        ));
+        let create_inputs = CreateInputs::new(handle, window, cx);
+        (create_summary, create_description, create_inputs)
     }
 
     fn count_hover(cx: &mut Context<Self>) -> HoverFn {
@@ -555,6 +639,7 @@ impl Shell {
     fn sync_palette(
         &mut self,
         before: Option<PaletteOrigin>,
+        prompt_blocks_focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -563,7 +648,8 @@ impl Shell {
             .map(|view| (view.revision, view.text.clone(), view.placeholder));
         let Some((revision, text, placeholder)) = shown else {
             self.palette.revision = None;
-            let Some(PaletteOrigin(origin)) = before.filter(|_| main_of(&self.snapshot).is_some())
+            let Some(PaletteOrigin(origin)) =
+                before.filter(|_| main_of(&self.snapshot).is_some() && !prompt_blocks_focus)
             else {
                 return;
             };
@@ -906,6 +992,8 @@ impl Shell {
                 open: self.palette_open(),
                 blocked: self.blocks_palette(),
             },
+            sign_out_prompt: main_of(&self.snapshot)
+                .and_then(|main| main.sign_out_prompt.as_ref().map(|prompt| prompt.deleting)),
         };
         (pastes, keys)
     }
@@ -957,14 +1045,24 @@ impl Shell {
         }
     }
 
-    fn sync_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_status(
+        &mut self,
+        prompt_blocks_focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let asked = self
             .pane()
             .filter(|pane| matches!(pane.body, PaneBody::Shown { .. }))
             .map(|pane| pane.status_ask);
         if let Some(ask) = asked.filter(|ask| *ask > self.status_asked) {
             self.status_asked = ask;
-            window.focus(&self.properties.status_focus, cx);
+            if !prompt_blocks_focus {
+                window.focus(&self.properties.status_focus, cx);
+            }
+            return;
+        }
+        if prompt_blocks_focus {
             return;
         }
         let status = &self.properties.status_focus;
@@ -1087,9 +1185,11 @@ impl Shell {
         let covering = main
             .filter(|main| main.pane_open())
             .map(|_| Layout::of(width, true).covering());
+        let prompt_blocks_focus = self.sign_out_prompt.blocks_background_focus(main);
         self.pane_focus.resized(
             covering,
             main.is_some_and(|main| main.settings.is_some()),
+            prompt_blocks_focus,
             Band::of(width),
             a11y::focused_id(window).as_deref(),
         );
@@ -1182,6 +1282,10 @@ impl Shell {
 
     fn tab(&mut self, way: Way, window: &mut Window, cx: &mut Context<Self>) {
         let main = main_of(&self.snapshot);
+        if let Some(prompt) = main.and_then(|main| main.sign_out_prompt.as_ref()) {
+            sign_out_prompt::tab(prompt.deleting, way, window, cx);
+            return;
+        }
         let trapped = main.is_some_and(|main| main.settings.is_some()) && pane_would_cover(window);
         if trapped || !main.is_some_and(|main| self.bodies.tab(main, way, window, cx)) {
             cx.propagate();
@@ -1359,7 +1463,64 @@ impl Shell {
         }
     }
 
+    fn focus_fallback(&self, main: Option<&MainView>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(main) = main {
+            let covering = Layout::of(window.viewport_size().width, main.pane_open()).covering();
+            if covering && main.settings.is_some() {
+                if !a11y::focus(settings::SWITCH_ID, window, cx) {
+                    window.focus(&self.focus, cx);
+                }
+                return;
+            }
+            if covering && let Some(pane) = &main.pane {
+                if pane.epic_parts.is_some() {
+                    window.focus(&self.epics.pane_focus, cx);
+                } else if !a11y::focus("pane-header", window, cx)
+                    && !a11y::focus("pane-back", window, cx)
+                {
+                    window.focus(&self.focus, cx);
+                }
+                return;
+            }
+            let has_list = matches!(main.projects, ProjectsView::Loaded(_))
+                && (main.issues.is_some()
+                    || main.epics.is_some()
+                    || main.board.is_some()
+                    || main.backlog.is_some());
+            if has_list {
+                window.focus(&self.list_focus, cx);
+                return;
+            }
+        }
+        window.focus(&self.focus, cx);
+    }
+
     fn settle_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(prompt) = main_of(&self.snapshot).and_then(|main| main.sign_out_prompt.as_ref())
+        {
+            let opened = self.sign_out_prompt.pending_focus.replace(false);
+            sign_out_prompt::hold_focus(prompt.deleting, opened, window, cx);
+            return;
+        } else if let Some(target) = self.sign_out_prompt.pending_return.borrow_mut().take() {
+            match target {
+                j4m_core::snapshot::SignOutReturnTarget::Sidebar => {
+                    if !a11y::focus(sidebar::SIGN_OUT_ID, window, cx)
+                        && !a11y::focus(header::MENU_ID, window, cx)
+                    {
+                        self.focus_fallback(main_of(&self.snapshot), window, cx);
+                    }
+                }
+                j4m_core::snapshot::SignOutReturnTarget::Control(origin) => {
+                    if !origin
+                        .as_deref()
+                        .is_some_and(|id| a11y::focus(id, window, cx))
+                    {
+                        self.focus_fallback(main_of(&self.snapshot), window, cx);
+                    }
+                }
+            }
+            return;
+        }
         if let Some(id) = self.create_inputs.take_pending() {
             a11y::focus(&id, window, cx);
         } else if self.focus_due.get() {
@@ -1563,6 +1724,60 @@ impl Shell {
         }
     }
 
+    fn clear_background_focus(&mut self) {
+        self.pending_focus.set(None);
+        self.focus_due.set(false);
+        let _ = self.create_inputs.take_pending();
+        for due in [
+            &mut self.group_focus,
+            &mut self.refused_focus,
+            &mut self.properties.value_focus,
+            &mut self.attach.button_focus,
+        ] {
+            due.forget();
+        }
+    }
+
+    fn follow_background_focus(
+        &mut self,
+        before: &Snapshot,
+        held: Option<&str>,
+        prompt_blocks_focus: bool,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Option<String> {
+        if prompt_blocks_focus {
+            return None;
+        }
+        if self.pending_focus.get().is_some_and(|target| {
+            value_pills::abandoned(target, pills_of(before), pills_of(&self.snapshot))
+        }) {
+            self.pending_focus.set(None);
+        }
+        let moved = held.and_then(|held| {
+            end_focus::after_press(held, main_of(before)?, main_of(&self.snapshot)?)
+        });
+        if let Some(target) = &moved {
+            self.group_focus.owe(target.clone(), window, cx);
+        }
+        if let Some(held) = held {
+            let shown = refused_of(main_of(&self.snapshot)).is_some();
+            let source = refused_of(main_of(before)).map(|line| line.source);
+            if let Some(target) = refused_filter::returns_to(held, shown, source) {
+                self.refused_focus.owe(target.to_owned(), window, cx);
+            }
+        }
+        self.focus_after_failed_read(before, held);
+        if let Some(held) = held
+            && self
+                .picker()
+                .is_some_and(|picker| board_picker::lost_row(picker, held))
+        {
+            self.pending_focus.set(Some(FocusTarget::BoardFocused));
+        }
+        moved
+    }
+
     pub fn apply(&mut self, snapshot: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
         let entering_main = matches!(snapshot.screen, Screen::Main(_))
             && !matches!(self.snapshot.screen, Screen::Main(_));
@@ -1572,40 +1787,33 @@ impl Shell {
         let palette_before = main_of(&self.snapshot)
             .and_then(|main| main.palette.as_ref())
             .map(|view| PaletteOrigin(view.origin.clone()));
+        let prompt_was_open = self.sign_out_prompt_open();
         let before = std::mem::replace(&mut self.snapshot, snapshot);
-        if self.pending_focus.get().is_some_and(|target| {
-            value_pills::abandoned(target, pills_of(&before), pills_of(&self.snapshot))
-        }) {
-            self.pending_focus.set(None);
-        }
-        let moved = held.as_deref().and_then(|held| {
-            end_focus::after_press(held, main_of(&before)?, main_of(&self.snapshot)?)
-        });
-        if let Some(target) = &moved {
-            self.group_focus.owe(target.clone(), window, cx);
-        }
-        if let Some(held) = held.as_deref() {
-            let shown = refused_of(main_of(&self.snapshot)).is_some();
-            let source = refused_of(main_of(&before)).map(|line| line.source);
-            if let Some(target) = refused_filter::returns_to(held, shown, source) {
-                self.refused_focus.owe(target.to_owned(), window, cx);
-            }
-        }
-        self.focus_after_failed_read(&before, held.as_deref());
+        self.sign_out_prompt
+            .apply(main_of(&self.snapshot), prompt_was_open);
+        let prompt_blocks_focus = self
+            .sign_out_prompt
+            .blocks_background_focus(main_of(&self.snapshot));
+        let moved =
+            self.follow_background_focus(&before, held.as_deref(), prompt_blocks_focus, window, cx);
         let unowed = held.clone().filter(|_| moved.is_none());
-        self.epics
-            .apply(main_of(&before), main_of(&self.snapshot), unowed.clone());
-        self.drawer
-            .follow(main_of(&before), main_of(&self.snapshot));
-        if let Some(held) = &held
-            && self
-                .picker()
-                .is_some_and(|picker| board_picker::lost_row(picker, held))
-        {
-            self.pending_focus.set(Some(FocusTarget::BoardFocused));
-        }
-        self.pane_focus
-            .apply(main_of(&before), main_of(&self.snapshot), unowed);
+        self.epics.apply(
+            main_of(&before),
+            main_of(&self.snapshot),
+            unowed.clone(),
+            prompt_blocks_focus,
+        );
+        self.drawer.follow(
+            main_of(&before),
+            main_of(&self.snapshot),
+            prompt_blocks_focus,
+        );
+        self.pane_focus.apply(
+            main_of(&before),
+            main_of(&self.snapshot),
+            unowed,
+            prompt_blocks_focus,
+        );
         let shown = main_of(&self.snapshot).and_then(|main| main.board.as_ref());
         let listed = main_of(&self.snapshot).and_then(|main| main.backlog.as_ref());
         if self.bodies.board.drag_left_the_board(shown)
@@ -1613,7 +1821,8 @@ impl Shell {
         {
             cx.stop_active_drag(window);
         }
-        self.bodies.apply(main_of(&self.snapshot), cx);
+        self.bodies
+            .apply(main_of(&self.snapshot), prompt_blocks_focus, cx);
         if let Some(target) = &moved
             && let Some(main) = main_of(&self.snapshot)
             && let Some((rows, at)) = self.bodies.place(main, target)
@@ -1627,7 +1836,7 @@ impl Shell {
         let navigated = main_of(&self.snapshot)
             .and_then(|main| main.nav.as_ref())
             .is_some_and(|nav| nav.navigated);
-        self.reveal_due |= !pane_was_open && self.pane_open() && !navigated;
+        self.reveal_due = self.reveal_due || (!pane_was_open && self.pane_open() && !navigated);
         if entering_main {
             window.focus(&self.focus, cx);
         }
@@ -1635,11 +1844,11 @@ impl Shell {
         self.sync_filter(window, cx);
         self.sync_pill_search(window, cx);
         self.sync_people_search(window, cx);
-        self.sync_palette(palette_before, window, cx);
+        self.sync_palette(palette_before, prompt_blocks_focus, window, cx);
         self.sync_create(main_of(&before), window, cx);
         self.sync_title(window, cx);
         self.sync_editor(window, cx);
-        self.sync_status(window, cx);
+        self.sync_status(prompt_blocks_focus, window, cx);
         let pane = match &self.snapshot.screen {
             Screen::Main(main) => main.pane.as_ref(),
             _ => None,
@@ -1649,7 +1858,11 @@ impl Shell {
         self.attach.sync(pane, &homes, window, cx);
         let view = self.create().cloned();
         self.create_inputs.sync(view.as_ref(), window, cx);
-        self.focus_due.set(self.pending_focus.get().is_some());
+        if prompt_blocks_focus {
+            self.clear_background_focus();
+        } else {
+            self.focus_due.set(self.pending_focus.get().is_some());
+        }
         self.sync_rows(main_of(&before));
         if let Some(target) = moved {
             self.reveal_focus(&target);
@@ -1856,7 +2069,10 @@ impl Shell {
     }
 
     fn field_followers(&self, shell: &WeakEntity<Shell>) -> [Option<Canvas<()>>; 3] {
-        let free = !self.palette_open();
+        let free = !self.palette_open()
+            && !self
+                .sign_out_prompt
+                .blocks_background_focus(main_of(&self.snapshot));
         [
             self.open_title()
                 .filter(|_| free)
@@ -1894,8 +2110,13 @@ impl Shell {
         main_of(&self.snapshot).is_some_and(|main| main.palette.is_some())
     }
 
+    fn sign_out_prompt_open(&self) -> bool {
+        main_of(&self.snapshot).is_some_and(|main| main.sign_out_prompt.is_some())
+    }
+
     fn blocks_palette(&self) -> bool {
         self.create().is_some()
+            || self.sign_out_prompt_open()
             || self.open_list().is_some()
             || self.tick_list_open()
             || self.picker().is_some_and(|picker| picker.open)
@@ -1991,10 +2212,21 @@ impl Shell {
         chosen: Option<sidebar::Chosen>,
         cx: &gpui::App,
     ) -> impl IntoElement {
+        let sign_out = if main.signing_out {
+            sidebar::SignOutState::SigningOut
+        } else if main
+            .sign_out_prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.deleting)
+        {
+            sidebar::SignOutState::DeletingCopy
+        } else {
+            sidebar::SignOutState::Ready
+        };
         let view = Sidebar {
             projects: &main.projects,
             view: main.view,
-            signing_out: main.signing_out,
+            sign_out,
             settings_open: main.settings.is_some(),
             chosen,
         };
@@ -2047,11 +2279,9 @@ impl Shell {
                 &self.handle,
                 cx,
             ))
-            .children(
-                main.copy_delete_banner
-                    .as_deref()
-                    .map(|text| delete_banner(text, cx)),
-            )
+            .children(self.snapshot.copy_delete_banner.as_ref().map(|banner| {
+                delete_banner(&banner.text, self.banner_live_for(BannerScreen::Main), cx)
+            }))
             .children(header::tab_row(
                 main.header.as_ref(),
                 &self.handle,
@@ -2202,6 +2432,14 @@ impl Shell {
         }
         if layout.band == Band::Narrow && self.drawer.shown() {
             layers = layers.children(self.drawer_layers(main, shell, cx));
+        }
+        if let Some(prompt) = &main.sign_out_prompt {
+            layers = layers.child(sign_out_prompt::render(
+                prompt,
+                &self.sign_out_prompt.focus,
+                &self.handle,
+                cx,
+            ));
         }
         layers
     }
@@ -2526,6 +2764,7 @@ struct Keys {
     filters_enabled: bool,
     tip_shown: bool,
     palette: PaletteGate,
+    sign_out_prompt: Option<bool>,
 }
 
 impl Keys {
@@ -2542,6 +2781,10 @@ impl Keys {
         if keystroke.key == "escape" && cx.has_active_drag() {
             cx.stop_active_drag(window);
             cx.stop_propagation();
+            return;
+        }
+        if let Some(deleting) = self.sign_out_prompt {
+            self.press_in_sign_out_prompt(deleting, keystroke, cx);
             return;
         }
         if self.press_palette_chord(keystroke, is_held, window, cx) {
@@ -2629,6 +2872,28 @@ impl Keys {
             (None, true) => self.press_in_board(keystroke, window, cx),
             (None, false) => self.press_on_list(keystroke, window, cx),
         }
+    }
+
+    fn press_in_sign_out_prompt(
+        &self,
+        deleting: bool,
+        keystroke: &gpui::Keystroke,
+        cx: &mut gpui::App,
+    ) {
+        if deleting {
+            cx.stop_propagation();
+            return;
+        }
+        let modified = keystroke.modifiers.modified();
+        if keystroke.key == "escape" && !modified {
+            self.handle.send(Intent::CancelSignOut);
+            cx.stop_propagation();
+            return;
+        }
+        if matches!(keystroke.key.as_str(), "enter" | "space") && !modified {
+            return;
+        }
+        cx.stop_propagation();
     }
 
     fn press_palette_chord(
@@ -2989,6 +3254,65 @@ fn lead_for(key: &str) -> Option<Lead> {
     }
 }
 
+impl Shell {
+    fn sync_banner_live(&mut self) {
+        let screen = match &self.snapshot.screen {
+            Screen::Checking => None,
+            Screen::SignIn(_) => Some(BannerScreen::SignIn),
+            Screen::Main(_) => Some(BannerScreen::Main),
+        };
+        let Some((screen, banner)) = screen.zip(self.snapshot.copy_delete_banner.as_ref()) else {
+            self.banner_live = None;
+            return;
+        };
+        let serial = banner.serial;
+        match self.banner_live {
+            Some((held, BannerLive::On(prev))) if held == serial && prev != screen => {
+                self.banner_live = Some((serial, BannerLive::Silent));
+            }
+            Some((held, BannerLive::Silent)) if held == serial => {}
+            Some((held, BannerLive::On(prev))) if held == serial && prev == screen => {}
+            _ => {
+                self.banner_live = Some((serial, BannerLive::On(screen)));
+            }
+        }
+    }
+
+    fn banner_live_for(&self, screen: BannerScreen) -> bool {
+        matches!(self.banner_live, Some((_, BannerLive::On(on))) if on == screen)
+    }
+
+    fn render_body(
+        &self,
+        shell: &WeakEntity<Shell>,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> gpui::AnyElement {
+        match &self.snapshot.screen {
+            Screen::Checking => v_flex()
+                .flex_1()
+                .p_6()
+                .child(note("checking", Role::Status, strings::CHECKING_SESSION))
+                .into_any_element(),
+            Screen::SignIn(view) => v_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .children(self.snapshot.copy_delete_banner.as_ref().map(|banner| {
+                    delete_banner(&banner.text, self.banner_live_for(BannerScreen::SignIn), cx)
+                }))
+                .child(v_flex().flex_1().items_center().child(session::render(
+                    view,
+                    &self.form,
+                    &self.handle,
+                    cx,
+                )))
+                .into_any_element(),
+            Screen::Main(main) => self.main(main, shell, window, cx).into_any_element(),
+        }
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = window.viewport_size().width;
@@ -3002,58 +3326,59 @@ impl Render for Shell {
         let shell = cx.weak_entity();
         self.count_tip.focus(self.count_focus.is_focused(window));
         let message = self.message_line(cx);
-        let body = match &self.snapshot.screen {
-            Screen::Checking => v_flex()
-                .flex_1()
-                .p_6()
-                .child(note("checking", Role::Status, strings::CHECKING_SESSION))
-                .into_any_element(),
-            Screen::SignIn(view) => v_flex()
-                .flex_1()
-                .items_center()
-                .child(session::render(view, &self.form, &self.handle, cx))
-                .into_any_element(),
-            Screen::Main(main) => self.main(main, &shell, window, cx).into_any_element(),
-        };
+        self.sync_banner_live();
+        let body = self.render_body(&shell, window, cx);
         let focus_dropped = window.focused(cx).is_none();
         self.bodies.focus_was_dropped(focus_dropped);
         if focus_dropped {
             window.focus(&self.focus, cx);
         }
+        let blocks_focus = self
+            .sign_out_prompt
+            .blocks_background_focus(main_of(&self.snapshot));
         let (pastes, keys) = self.key_routes(&shell, cx);
         let focus_after_frame = (self.focus_due.get()
+            || self
+                .sign_out_prompt
+                .needs_focus_after_frame(main_of(&self.snapshot))
             || self.open_list().is_some()
             || self.create().is_some_and(|view| view.fields.is_some())
             || self.create_inputs.has_pending())
         .then(|| after_prepaint(&shell, |shell, window, cx| shell.settle_focus(window, cx)));
         let [title_after_frame, input_after_frame, list_after_frame] = self.field_followers(&shell);
         let palette_layer = self.palette_layer(cx);
-        let highlight_after_frame = self
-            .lists_to_follow()
+        let highlight_after_frame = (!blocks_focus && self.lists_to_follow())
             .then(|| after_prepaint(&shell, Shell::follow_list_highlights));
-        let returns_after_frame = self.returns_after_frame(&shell);
-        let reveal_after_frame = self
-            .reveal_due
+        let returns_after_frame = if blocks_focus {
+            [None, None, None, None]
+        } else {
+            self.returns_after_frame(&shell)
+        };
+        let reveal_after_frame = (!blocks_focus && self.reveal_due)
             .then(|| after_prepaint(&shell, Shell::reveal_cut_off_opener));
-        let pane_reveal_after_frame = self
-            .pane_open()
+        let pane_reveal_after_frame = (!blocks_focus && self.pane_open())
             .then(|| after_prepaint(&shell, Shell::reveal_focused_control));
-        let child_focus_after_frame = self.epics.child_focus.is_due().then(|| {
-            after_prepaint(&shell, |shell, window, cx| {
-                shell.epics.child_focus.pay(window, cx);
-            })
-        });
-        let child_rows_after_frame = self.child_rows_check(&shell);
-        let [board_reveal_after_frame, end_reveal_after_frame] = self.item_reveals(&shell);
-        let pane_focus_after_frame = main_of(&self.snapshot)
-            .is_some_and(|main| self.pane_focus.needs_focus(main))
-            .then(|| after_prepaint(&shell, Shell::settle_pane_focus));
-        let epics_focus_after_frame = main_of(&self.snapshot)
-            .is_some_and(|main| self.epics.needs_focus(main, covering))
-            .then(|| after_prepaint(&shell, Shell::settle_epics_focus));
-        let drawer_focus_after_frame = self
-            .drawer
-            .focus_due()
+        let child_focus_after_frame =
+            (!blocks_focus && self.epics.child_focus.is_due()).then(|| {
+                after_prepaint(&shell, |shell, window, cx| {
+                    shell.epics.child_focus.pay(window, cx);
+                })
+            });
+        let child_rows_after_frame = (!blocks_focus)
+            .then(|| self.child_rows_check(&shell))
+            .flatten();
+        let [board_reveal_after_frame, end_reveal_after_frame] = if blocks_focus {
+            [None, None]
+        } else {
+            self.item_reveals(&shell)
+        };
+        let pane_focus_after_frame = (!blocks_focus
+            && main_of(&self.snapshot).is_some_and(|main| self.pane_focus.needs_focus(main)))
+        .then(|| after_prepaint(&shell, Shell::settle_pane_focus));
+        let epics_focus_after_frame = (!blocks_focus
+            && main_of(&self.snapshot).is_some_and(|main| self.epics.needs_focus(main, covering)))
+        .then(|| after_prepaint(&shell, Shell::settle_epics_focus));
+        let drawer_focus_after_frame = (!blocks_focus && self.drawer.focus_due())
             .then(|| after_prepaint(&shell, Shell::settle_drawer_focus));
         v_flex()
             .id("shell")
@@ -3125,8 +3450,15 @@ fn in_assignee_group(held: &str) -> bool {
     held == refused_filter::RETRY_ID || held.starts_with(assignee_picker::BUTTON_ID)
 }
 
-fn delete_banner(text: &str, cx: &gpui::App) -> impl IntoElement {
-    live_note("copy-delete-banner", Role::Alert, text)
+pub const COPY_DELETE_BANNER_ID: &str = "copy-delete-banner";
+
+fn delete_banner(text: &str, live: bool, cx: &gpui::App) -> impl IntoElement {
+    let banner = if live {
+        live_note(COPY_DELETE_BANNER_ID, Role::Alert, text)
+    } else {
+        note(COPY_DELETE_BANNER_ID, Role::Alert, text)
+    };
+    banner
         .w_full()
         .flex_none()
         .px_3()

@@ -4,6 +4,7 @@ pub mod board;
 pub mod board_filters;
 pub mod content;
 pub mod epics;
+pub mod kept_copy;
 pub mod large;
 pub mod people;
 pub mod picker;
@@ -17,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use async_channel::Sender;
+use async_channel::{Receiver, Sender};
 use gpui::{
     App, AppContext as _, Entity, Focusable as _, KeyDownEvent, KeyUpEvent, Keystroke, Role, Task,
     TestAppContext, VisualTestContext,
@@ -437,21 +438,35 @@ impl Ui<'_> {
         assert!(applied >= sent, "{applied} snapshots for {sent} intents");
     }
 
-    pub fn before_a_draw(&mut self, act: impl FnOnce(&Rig)) -> usize {
-        let snapshots = self.rig.handle.snapshots();
-        act(&self.rig);
-        self.rig.quiet();
+    pub fn drain_snapshots_then(
+        &mut self,
+        snapshots: &Receiver<Snapshot>,
+        after: impl FnOnce(&mut gpui::Window, &mut App),
+    ) -> usize {
         let shell = self.shell.clone();
-        let applied = self.cx.update(|window, app| {
-            shell.update(app, |shell, cx| {
+        self.cx.update(|window, app| {
+            let applied = shell.update(app, |shell, cx| {
                 let mut applied = 0;
                 while let Ok(snapshot) = snapshots.try_recv() {
                     shell.apply(snapshot, window, cx);
                     applied += 1;
                 }
                 applied
-            })
-        });
+            });
+            after(window, app);
+            applied
+        })
+    }
+
+    pub fn drain_snapshots(&mut self, snapshots: &Receiver<Snapshot>) -> usize {
+        self.drain_snapshots_then(snapshots, |_, _| {})
+    }
+
+    pub fn before_a_draw(&mut self, act: impl FnOnce(&Rig)) -> usize {
+        let snapshots = self.rig.handle.snapshots();
+        act(&self.rig);
+        self.rig.quiet();
+        let applied = self.drain_snapshots(&snapshots);
         self.settle();
         applied
     }
