@@ -1313,16 +1313,16 @@ fn canonical_relative_and_empty_keep_paths_use_isolated_cwd() {
     assert!(!disk.same_folder(Path::new("."), Path::new("")));
     assert_eq!(
         disk.canonical(Path::new("nonexistent-copy-leaf/sub")),
-        cwd.join("nonexistent-copy-leaf/sub")
+        cwd.join("nonexistent-copy-leaf").join("sub")
     );
     assert_eq!(
         disk.canonical(Path::new("./nonexistent-copy-leaf/sub")),
-        cwd.join("nonexistent-copy-leaf/sub")
+        cwd.join("nonexistent-copy-leaf").join("sub")
     );
     if let Some(parent) = cwd.parent() {
         assert_eq!(
             disk.canonical(Path::new("../nonexistent-copy-leaf/sub")),
-            parent.join("nonexistent-copy-leaf/sub")
+            parent.join("nonexistent-copy-leaf").join("sub")
         );
     }
 

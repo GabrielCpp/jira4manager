@@ -87,9 +87,9 @@ impl DiskCopyFolder {
             Err(error) => return Err(unwritable(error)),
         }
         let (part, mut held) = self.new_part(&parent).map_err(unwritable)?;
-        let written = held
-            .write_all(file.text.as_bytes())
-            .and_then(|()| fs::rename(&part, &target));
+        let write_result = held.write_all(file.text.as_bytes());
+        drop(held);
+        let written = write_result.and_then(|()| fs::rename(&part, &target));
         if let Err(error) = written {
             if let Err(left) = fs::remove_file(&part) {
                 tracing::debug!(%left, "a partial file of the copy was left behind");
@@ -391,7 +391,7 @@ fn canonicalize_best_effort(folder: &Path) -> PathBuf {
     let mut current = if anchored {
         folder.to_path_buf()
     } else {
-        match fs::canonicalize(".") {
+        match std::env::current_dir() {
             Ok(cwd) => cwd.join(folder),
             Err(_) => folder.to_path_buf(),
         }
