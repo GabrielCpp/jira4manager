@@ -1430,12 +1430,19 @@ async fn the_comment_routes_refuse_what_jira_refuses_and_nothing_else_is_served(
     assert!(text.contains("fake-jira does not serve"));
 }
 
+#[cfg(not(windows))]
 fn process_cpu() -> std::time::Duration {
     let spec = rustix::time::clock_gettime(rustix::time::ClockId::ProcessCPUTime);
     std::time::Duration::new(
         u64::try_from(spec.tv_sec).unwrap_or(0),
         u32::try_from(spec.tv_nsec).unwrap_or(0),
     )
+}
+
+#[cfg(windows)]
+fn process_cpu() -> std::time::Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
 }
 
 #[tokio::test]

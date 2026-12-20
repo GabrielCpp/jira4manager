@@ -13,7 +13,16 @@ use support::{Ui, none};
 
 mod support;
 
-const OPEN: &str = "ctrl-p";
+const OPEN: &str = if cfg!(target_os = "macos") {
+    "cmd-p"
+} else {
+    "ctrl-p"
+};
+const PALETTE: &str = if cfg!(target_os = "macos") {
+    "cmd-k"
+} else {
+    "ctrl-k"
+};
 const DIALOG: &str = "command-palette";
 const SEARCH: &str = "palette-search";
 const LOOKUP: &str = "palette-option-lookup";
@@ -102,7 +111,12 @@ fn ctrl_p_opens_go_to_issue_with_the_search_box_focused_and_sends_nothing(cx: &m
 #[gpui::test]
 fn the_other_platforms_modifier_and_extra_modifiers_do_not_open_it(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
-    for chord in ["cmd-p", "ctrl-shift-p", "ctrl-alt-p"] {
+    let chords = if cfg!(target_os = "macos") {
+        ["ctrl-p", "cmd-shift-p", "cmd-alt-p"]
+    } else {
+        ["cmd-p", "ctrl-shift-p", "ctrl-alt-p"]
+    };
+    for chord in chords {
         ui.press(chord);
         none(ui.find(DIALOG));
     }
@@ -116,7 +130,7 @@ fn the_chords_switch_the_mode_and_the_same_chord_closes(cx: &mut TestAppContext)
     ui.tab_to("issue-CASE-3");
     ui.press(OPEN);
     ui.type_text("abc");
-    ui.press("ctrl-k");
+    ui.press(PALETTE);
     assert_eq!(ui.label("palette-title"), copy::PALETTE_COMMANDS);
     assert_eq!(ui.focused_id().as_deref(), Some(SEARCH));
     ui.press(OPEN);

@@ -910,7 +910,11 @@ fn pasted_text_loses_its_line_breaks_in_the_line_input(cx: &mut TestAppContext) 
     ui.cx
         .write_to_clipboard(ClipboardItem::new_string("Ops\r\n-12\nurgent\r".to_owned()));
 
-    ui.press("ctrl-v");
+    ui.press(if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-v"
+    });
 
     assert_eq!(ui.line_value(), "Ops-12urgent");
     assert_eq!(ui.writes(), 0);

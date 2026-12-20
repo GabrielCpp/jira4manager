@@ -264,6 +264,12 @@ fn a_choice_esc_a_click_outside_or_the_toggle_hides_the_sidebar(cx: &mut TestApp
     }
 }
 
+const PALETTE: &str = if cfg!(target_os = "macos") {
+    "cmd-k"
+} else {
+    "ctrl-k"
+};
+
 #[gpui::test]
 fn esc_closes_the_palette_then_the_sidebar_then_the_pane(cx: &mut TestAppContext) {
     let (fake, keys) = world();
@@ -271,7 +277,7 @@ fn esc_closes_the_palette_then_the_sidebar_then_the_pane(cx: &mut TestAppContext
     ui.resize(720., 800.);
     ui.open_issue(&keys.case.children[0]);
     ui.click("sidebar-menu");
-    ui.press("ctrl-k");
+    ui.press(PALETTE);
     some(ui.find("command-palette"));
 
     ui.press("escape");
@@ -293,7 +299,7 @@ fn a_palette_go_to_hides_a_shown_sidebar(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &fake);
     ui.resize(720., 800.);
     ui.click("sidebar-menu");
-    ui.press("ctrl-k");
+    ui.press(PALETTE);
 
     ui.click("palette-option-go-epics");
 

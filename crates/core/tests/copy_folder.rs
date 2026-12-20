@@ -4,11 +4,13 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::Path;
 use std::process::Command;
 
 use j4m_core::adapters::DiskCopyFolder;
+#[cfg(unix)]
 use j4m_core::test_support::with_captured_log;
 use j4m_core::{CopyError, CopyFile, CopyFolder as _, Verdict, Wrote};
 use tempfile::TempDir;
@@ -35,7 +37,12 @@ fn held(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     while let Some(next) = pending.pop() {
         for entry in fs::read_dir(next).unwrap() {
             let path = entry.unwrap().path();
-            let name = path.strip_prefix(dir).unwrap().display().to_string();
+            let name = path
+                .strip_prefix(dir)
+                .unwrap()
+                .display()
+                .to_string()
+                .replace('\\', "/");
             let kind = fs::symlink_metadata(&path).unwrap();
             if kind.is_dir() {
                 pending.push(path);
@@ -190,6 +197,7 @@ fn a_folder_with_any_file_the_app_did_not_write_is_refused() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_a_pipe_and_a_file_that_cannot_be_read_are_refused_unopened() {
     let outside = TempDir::new().unwrap();
@@ -219,6 +227,7 @@ fn a_link_a_pipe_and_a_file_that_cannot_be_read_are_refused_unopened() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_folder_that_is_gone_or_cannot_be_listed_is_refused() {
     let dir = TempDir::new().unwrap();
@@ -310,6 +319,7 @@ fn a_write_skips_a_path_that_is_not_ours_and_goes_on() {
     assert_eq!(after["epics/CASE-3/epic.md"], ours().into_bytes());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_or_a_file_where_a_folder_belongs_is_left_and_the_rest_goes_on() {
     let dir = TempDir::new().unwrap();
@@ -364,6 +374,7 @@ fn files(dir: &Path) -> Vec<String> {
         .collect()
 }
 
+#[cfg(unix)]
 fn lock(dir: &Path, path: &str, mode: u32) {
     fs::set_permissions(dir.join(path), fs::Permissions::from_mode(mode)).unwrap();
 }
@@ -599,6 +610,7 @@ fn a_folder_of_a_former_epic_stays_with_anything_of_the_manager() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_file_that_cannot_be_removed_stays_until_a_later_write() {
     let dir = TempDir::new().unwrap();
@@ -619,6 +631,7 @@ fn a_file_that_cannot_be_removed_stays_until_a_later_write() {
     assert!(!dir.path().join("epics/CASE-1/stories/CASE-5").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_refused_write_at_the_new_path_leaves_the_old_file() {
     let dir = TempDir::new().unwrap();
@@ -652,6 +665,7 @@ fn only_the_apps_file_at_the_old_path_is_removed() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_file_behind_a_link_is_left() {
     let dir = TempDir::new().unwrap();
@@ -714,6 +728,7 @@ fn a_move_clears_exactly_the_partial_files_a_folder_is_taken_with() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_folder_that_cannot_be_searched_for_the_old_file_is_logged_once() {
     for (locked, mode, unsearched) in [
@@ -740,6 +755,7 @@ fn a_folder_that_cannot_be_searched_for_the_old_file_is_logged_once() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn delete_copy_removes_only_this_sites_files_and_empty_subfolders() {
     let dir = TempDir::new().unwrap();
@@ -852,6 +868,7 @@ fn delete_copy_on_a_missing_folder_returns_zero_and_does_not_create_it() {
     assert!(!missing.exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn delete_copy_counts_undeletable_app_files_continues_and_warns_once() {
     let dir = TempDir::new().unwrap();
@@ -884,6 +901,7 @@ fn delete_copy_counts_undeletable_app_files_continues_and_warns_once() {
     assert_eq!(lines, 1, "{logged}");
 }
 
+#[cfg(unix)]
 #[test]
 fn delete_copy_follows_a_root_symlink_and_logs_an_unreadable_root() {
     let target = TempDir::new().unwrap();
@@ -932,6 +950,7 @@ fn delete_copy_follows_a_root_symlink_and_logs_an_unreadable_root() {
     assert_eq!(warnings, 1, "{logged}");
 }
 
+#[cfg(unix)]
 #[test]
 fn delete_copy_keeps_preexisting_empty_subfolders_and_logs_dir_removal_errors() {
     let dir = TempDir::new().unwrap();
@@ -968,6 +987,7 @@ fn delete_copy_keeps_preexisting_empty_subfolders_and_logs_dir_removal_errors() 
     assert_eq!(warnings, 1, "{logged}");
 }
 
+#[cfg(unix)]
 #[test]
 fn same_folder_matches_canonical_aliases_and_delete_copy_preserves_nested_target() {
     let dir = TempDir::new().unwrap();
@@ -1070,6 +1090,7 @@ fn delete_copy_removes_empty_copy_layout_dirs_left_by_moves_so_judge_accepts_aga
     assert!(no_site_files.path().join("epics/CASE-1/stories").is_dir());
 }
 
+#[cfg(unix)]
 #[test]
 fn delete_copy_preserves_other_site_layout_dirs_and_silently_skips_non_empty_locked_dirs() {
     let disk = DiskCopyFolder::new();
@@ -1161,6 +1182,7 @@ fn delete_copy_preserves_other_site_layout_dirs_and_silently_skips_non_empty_loc
     assert!(!guarded.path().join("backlogs").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn canonical_resolves_symlinked_ancestors_for_nonexistent_leaves_and_guards_delete_copy() {
     let target = TempDir::new().unwrap();

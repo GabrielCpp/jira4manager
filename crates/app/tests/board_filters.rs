@@ -92,7 +92,7 @@ fn a_stale_answer_never_replaces_the_cards_of_the_text_that_came_after_it(cx: &m
     type_and_wait(&mut ui, "audit");
     ui.settle();
     ui.focus_node("issues-filter-text");
-    ui.press("ctrl-a backspace");
+    ui.press("ctrl-a cmd-a backspace");
     ui.type_text("refund");
     ui.advance(PAUSE);
     await_count(&mut ui, "300 issues");

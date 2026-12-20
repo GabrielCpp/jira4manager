@@ -15,7 +15,11 @@ use support::{LIST_SEARCH, Setup, Ui, none, value_button};
 
 mod support;
 
-const OPEN: &str = "ctrl-k";
+const OPEN: &str = if cfg!(target_os = "macos") {
+    "cmd-k"
+} else {
+    "ctrl-k"
+};
 const DIALOG: &str = "command-palette";
 const SEARCH: &str = "palette-search";
 

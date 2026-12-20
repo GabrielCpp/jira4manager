@@ -1615,7 +1615,7 @@ impl Ui<'_> {
     }
 
     pub fn type_markdown(&mut self, text: &str) {
-        self.press("ctrl-a backspace");
+        self.press("ctrl-a cmd-a backspace");
         for (at, line) in text.split('\n').enumerate() {
             if at > 0 {
                 self.press("enter");
@@ -1763,7 +1763,7 @@ pub fn block_placeholders(ui: &mut Ui<'_>) -> Vec<String> {
 }
 
 pub fn retype_title(ui: &mut Ui<'_>, text: &str) {
-    ui.press("ctrl-a backspace");
+    ui.press("ctrl-a cmd-a backspace");
     if !text.is_empty() {
         ui.type_text(text);
     }
