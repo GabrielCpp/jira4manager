@@ -3270,8 +3270,7 @@ fn sprint_world() -> (World, String, String) {
 fn sprint_ids(world: &World, key: &str, field: &str) -> Vec<u64> {
     read_fields(world, key)[field]
         .as_array()
-        .map(|list| list.iter().map(|s| s["id"].as_u64().unwrap()).collect())
-        .unwrap_or_default()
+        .map_or_default(|list| list.iter().map(|s| s["id"].as_u64().unwrap()).collect())
 }
 
 fn payload(keys: &[&str]) -> Value {

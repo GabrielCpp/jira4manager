@@ -32,8 +32,7 @@ impl AppModel {
     pub(super) fn tab_lists(&self, project: &str, board: u64, tab: BoardTab) -> Vec<ListId> {
         self.board_memories
             .get(project)
-            .map(|memory| memory.lists_of(board))
-            .unwrap_or_default()
+            .map_or_default(|memory| memory.lists_of(board))
             .into_iter()
             .filter(|&list| in_tab(tab, list))
             .collect()

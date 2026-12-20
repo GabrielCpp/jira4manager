@@ -409,8 +409,7 @@ impl AppModel {
         let asked = self
             .board_memories
             .get_mut(project)
-            .map(|memory| work(memory, &mut next))
-            .unwrap_or_default();
+            .map_or_default(|memory| work(memory, &mut next));
         self.generation = counter;
         asked
             .into_iter()
@@ -709,16 +708,12 @@ fn without_earlier_rows(
 ) -> PageAnswer {
     match (list, result) {
         (ListId::Section(key), Ok((rows, next_token))) => {
-            let earlier: HashSet<String> = memory
-                .backlogs
-                .get(&board)
-                .map(|held| {
-                    held.held_before(key)
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
+            let earlier: HashSet<String> = memory.backlogs.get(&board).map_or_default(|held| {
+                held.held_before(key)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect()
+            });
             let rows = rows
                 .into_iter()
                 .filter(|row| !earlier.contains(&row.key))

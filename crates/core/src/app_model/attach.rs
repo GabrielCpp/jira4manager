@@ -36,8 +36,7 @@ fn row_view(candidate: Candidate<'_>, highlight: Option<&str>) -> CandidateRow {
         .fields
         .issuetype
         .as_ref()
-        .map(|kind| kind.name.clone())
-        .unwrap_or_default();
+        .map_or_default(|kind| kind.name.clone());
     CandidateRow {
         key: row.key.clone(),
         kind,

@@ -159,7 +159,7 @@ impl AppModel {
         let issue_type = row
             .and_then(|row| row.fields.issuetype.as_ref())
             .map(|kind| kind.name.clone());
-        let status = row.map(|row| row.fields.status.clone()).unwrap_or_default();
+        let status = row.map_or_default(|row| row.fields.status.clone());
         let generation = self.new_pane(key, issue_type, None, status);
         self.set_nav(start, navigated);
         cmds.extend(self.pane_reads(key, generation));
@@ -237,8 +237,7 @@ impl AppModel {
         self.opened_epics.insert(key.to_owned());
         let status = self
             .held_epic(key)
-            .map(|row| row.fields.status.clone())
-            .unwrap_or_default();
+            .map_or_default(|row| row.fields.status.clone());
         let generation = self.new_pane(key, None, summary, status);
         let project = self.current.clone().unwrap_or_default();
         let (children, asks) = self.start_children(&project, key);
@@ -256,8 +255,7 @@ impl AppModel {
     pub(super) fn selected_project_name(&self) -> String {
         self.current
             .as_deref()
-            .map(|key| self.project_name(key))
-            .unwrap_or_default()
+            .map_or_default(|key| self.project_name(key))
     }
 
     pub(super) fn nav_view(&self) -> Option<NavView> {

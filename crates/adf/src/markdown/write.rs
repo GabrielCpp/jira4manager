@@ -55,11 +55,7 @@ pub fn to_markdown(doc: Option<&Value>) -> Option<String> {
     {
         return None;
     }
-    Some(
-        render(doc.map(children).unwrap_or_default())
-            .lines
-            .join("\n"),
-    )
+    Some(render(doc.map_or_default(children)).lines.join("\n"))
 }
 
 pub(super) fn render(nodes: &[Value]) -> Rendered {

@@ -133,8 +133,7 @@ impl ListField<'_> {
 
     fn ticked_picks(&self) -> Vec<Pick> {
         self.held
-            .map(|held| held.picked().into_iter().cloned().collect())
-            .unwrap_or_default()
+            .map_or_default(|held| held.picked().into_iter().cloned().collect())
     }
 
     fn current_token(&self) -> Option<String> {

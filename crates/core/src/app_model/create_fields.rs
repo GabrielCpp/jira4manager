@@ -53,8 +53,7 @@ fn label_of(field: &CreateField, id: &str) -> String {
         .allowed_values
         .iter()
         .find(|value| value.id == id)
-        .map(|value| value.label().to_owned())
-        .unwrap_or_default()
+        .map_or_default(|value| value.label().to_owned())
 }
 
 fn options_of(field: &CreateField, chosen: &dyn Fn(&str) -> bool) -> Vec<OptionView> {
@@ -110,8 +109,7 @@ fn control_of(dialog: &CreateDialog, field: &CreateField, kind: FieldKind) -> Fi
                 None => (
                     dialog
                         .clearing_text(&field.field_id)
-                        .map(str::to_owned)
-                        .unwrap_or_default(),
+                        .map_or_default(str::to_owned),
                     None,
                 ),
             };

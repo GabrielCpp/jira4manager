@@ -28,8 +28,7 @@ impl CommentEntry {
         let initial = name
             .chars()
             .next()
-            .map(|first| first.to_uppercase().collect())
-            .unwrap_or_default();
+            .map_or_default(|first| first.to_uppercase().collect());
         let edited = match (&comment.created, &comment.updated) {
             (Some(created), Some(updated)) => created != updated,
             _ => false,

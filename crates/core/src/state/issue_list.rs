@@ -368,8 +368,7 @@ impl ProjectMemory {
             .rows()
             .find(|row| row.key == issue_key)
             .and_then(|row| row.fields.issuetype.as_ref())
-            .map(|kind| kind.id.clone())
-            .unwrap_or_default();
+            .map_or_default(|kind| kind.id.clone());
         let category = self.statuses.category_of_status(&type_id, status);
         self.lists.move_row(issue_key, status, category, at);
     }

@@ -775,7 +775,7 @@ impl CreateDialog {
         if !kind.is_set() || !field.allowed_values.iter().any(|value| value.id == option) {
             return;
         }
-        let ticked = self.values.get(id).map(Held::ticked).unwrap_or_default();
+        let ticked = self.values.get(id).map_or_default(Held::ticked);
         let ids = flipped(ticked, option.to_owned(), String::eq);
         self.values.insert(
             id.to_owned(),
@@ -916,8 +916,7 @@ impl CreateDialog {
         }
         let picks: Vec<Pick> = self
             .held(id)
-            .map(|held| held.picked().into_iter().cloned().collect())
-            .unwrap_or_default();
+            .map_or_default(|held| held.picked().into_iter().cloned().collect());
         let picks = flipped(&picks, pick, |own, other| own.token == other.token);
         self.values.insert(
             id.to_owned(),

@@ -377,8 +377,7 @@ impl AppModel {
         let site = self
             .session
             .as_ref()
-            .map(|session| session.site.field_form())
-            .unwrap_or_default();
+            .map_or_default(|session| session.site.field_form());
         let list = self.values.list(pill);
         let read = match list {
             Some(ReadList::Ready { .. }) => PillRead::Ready,

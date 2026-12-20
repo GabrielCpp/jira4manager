@@ -516,12 +516,11 @@ impl Refusal {
         self.body
             .get("errorMessages")
             .and_then(Value::as_array)
-            .map(|list| {
+            .map_or_default(|list| {
                 list.iter()
                     .filter_map(|m| m.as_str().map(str::to_owned))
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     #[must_use]
@@ -529,12 +528,11 @@ impl Refusal {
         self.body
             .get("errors")
             .and_then(Value::as_object)
-            .map(|map| {
+            .map_or_default(|map| {
                 map.iter()
                     .filter_map(|(id, text)| text.as_str().map(|t| (id.clone(), t.to_owned())))
                     .collect()
             })
-            .unwrap_or_default()
     }
 }
 
@@ -2205,8 +2203,7 @@ impl World {
         let wanted: Vec<String> = if everything {
             let screen = self
                 .project(&issue.project)
-                .map(|def| self.edit_screen(def, issue))
-                .unwrap_or_default();
+                .map_or_default(|def| self.edit_screen(def, issue));
             let mut list: Vec<String> = screen.iter().map(|(label, _)| field_id(label)).collect();
             for name in ["status", "updated", "created", "reporter", "creator"] {
                 if !list.iter().any(|held| held == name) {
@@ -3393,10 +3390,7 @@ impl World {
             self.refuse_unknown(query)?;
             self.meet_text_fault(Some(FakeSection::Sprint(wanted)), None, query)?;
         }
-        let order = query
-            .as_ref()
-            .map(|query| query.order.clone())
-            .unwrap_or_default();
+        let order = query.as_ref().map_or_default(|query| query.order.clone());
         let hits = self.ordered(
             |issue| {
                 holds_sprint(issue, wanted)
@@ -3511,9 +3505,7 @@ impl World {
             "self": issue_url(issue.id),
             "fields": map,
         });
-        let expands: Vec<&str> = expand
-            .map(|e| e.split(',').map(str::trim).collect())
-            .unwrap_or_default();
+        let expands: Vec<&str> = expand.map_or_default(|e| e.split(',').map(str::trim).collect());
         let present: Vec<&String> = wanted.iter().filter(|n| map_has(&body, n)).collect();
         if expands.contains(&"names") {
             let mut names = Map::new();
@@ -4422,7 +4414,7 @@ impl World {
         if board.kind != "scrum" && !sprinted {
             return Err(Refusal::new(400, "The board does not support sprints"));
         }
-        let wanted: Vec<&str> = state.map(|s| s.split(',').collect()).unwrap_or_default();
+        let wanted: Vec<&str> = state.map_or_default(|s| s.split(',').collect());
         let listed: Vec<Value> = self
             .sprints
             .iter()

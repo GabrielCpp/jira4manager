@@ -3097,8 +3097,7 @@ mod tests {
             let page = pages
                 .iter()
                 .find(|(at, _)| *at == start)
-                .map(|(_, page)| page.clone())
-                .unwrap_or_default();
+                .map_or_default(|(_, page)| page.clone());
             async move { Ok(page) }
         }));
         (asked.into_inner().unwrap(), answer)

@@ -214,8 +214,7 @@ impl AppModel {
     fn scope_in(&self, project: &str) -> Vec<String> {
         self.memories
             .get(project)
-            .map(|memory| scope_of(memory.types.as_deref()))
-            .unwrap_or_default()
+            .map_or_default(|memory| scope_of(memory.types.as_deref()))
     }
 
     fn queries(&self, project: &str, kinds: &[ListKind]) -> Vec<(ListKind, ListQuery)> {
@@ -627,8 +626,7 @@ impl AppModel {
         let asks = self
             .memories
             .get_mut(&project)
-            .map(|memory| memory.lists.ask_again(kind, query, generation))
-            .unwrap_or_default();
+            .map_or_default(|memory| memory.lists.ask_again(kind, query, generation));
         if asks.is_empty() {
             return self.reread_after_banner();
         }

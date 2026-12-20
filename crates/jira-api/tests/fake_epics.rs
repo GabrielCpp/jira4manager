@@ -51,8 +51,7 @@ fn category(row: &IssueRow) -> String {
         .status
         .status_category
         .as_ref()
-        .map(|held| held.key.clone())
-        .unwrap_or_default()
+        .map_or_default(|held| held.key.clone())
 }
 
 fn done_in(rows: &[IssueRow]) -> usize {

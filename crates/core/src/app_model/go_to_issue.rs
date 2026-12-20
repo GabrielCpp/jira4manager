@@ -325,8 +325,7 @@ impl AppModel {
         let key = self.key_part(text);
         let mut rows = key
             .as_ref()
-            .map(|(key, state)| self.key_rows(key, state))
-            .unwrap_or_default();
+            .map_or_default(|(key, state)| self.key_rows(key, state));
         let answer: &[IssueRow] = match self.palette.as_ref().map(|palette| &palette.search) {
             Some(Search::Listed(answer)) => answer,
             Some(Search::Failed(_)) => &[],
@@ -510,8 +509,7 @@ impl AppModel {
             .flat_map(|rest| [Some(rest), rest.strip_suffix("-epic")])
             .flatten()
             .find(|key| held(key))
-            .map(str::to_owned)
-            .unwrap_or_default()
+            .map_or_default(str::to_owned)
     }
 
     fn go_to_issue(&mut self, row: &IssueRow) -> Vec<Cmd> {

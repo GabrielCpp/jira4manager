@@ -49,8 +49,7 @@ impl Ui<'_> {
         section_rows(self)
             .into_iter()
             .find(|(id, _)| id == section)
-            .map(|(_, keys)| keys)
-            .unwrap_or_default()
+            .map_or_default(|(_, keys)| keys)
     }
 
     pub fn move_menu_items(&mut self) -> Vec<String> {

@@ -59,15 +59,13 @@ fn open_row(model: &AppModel) -> Option<u64> {
 }
 
 fn listed_ids(model: &AppModel) -> Vec<(u64, bool)> {
-    picker(model)
-        .map(|picker| {
-            picker
-                .rows
-                .iter()
-                .map(|row| (row.id, row.current))
-                .collect()
-        })
-        .unwrap_or_default()
+    picker(model).map_or_default(|picker| {
+        picker
+            .rows
+            .iter()
+            .map(|row| (row.id, row.current))
+            .collect()
+    })
 }
 
 fn squad_in(state: In) -> (AppModel, u64) {

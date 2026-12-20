@@ -314,10 +314,8 @@ pub(super) fn answer_of(
 }
 
 fn reread_pages(model: &mut AppModel, project: &str, asked: u64) {
-    let held: Vec<(u64, Vec<IssueRow>)> = model
-        .board_memories
-        .get(project)
-        .map(|memory| {
+    let held: Vec<(u64, Vec<IssueRow>)> =
+        model.board_memories.get(project).map_or_default(|memory| {
             memory
                 .kept
                 .iter()
@@ -328,8 +326,7 @@ fn reread_pages(model: &mut AppModel, project: &str, asked: u64) {
                     BoardResult::NoSprint(_) => None,
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     for (board, rows) in held {
         deliver_page(model, (project, board, ListId::Board), asked, rows);
     }

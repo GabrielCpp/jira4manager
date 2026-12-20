@@ -92,6 +92,5 @@ pub fn bar_text_in_snapshot(ui: &Ui<'_>) -> String {
     let backlog = main.backlog.and_then(|backlog| backlog.bar);
     board
         .or(backlog)
-        .map(|bar| bar.filters.text.text)
-        .unwrap_or_default()
+        .map_or_default(|bar| bar.filters.text.text)
 }

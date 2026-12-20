@@ -41,19 +41,14 @@ pub fn open_issue_order(jira: &FakeJira) -> Vec<String> {
         return Vec::new();
     };
     let answer = jira.with_world(|world| world.search(&first.detail, Some(5000), &[], None));
-    answer
-        .map(|answer| {
-            answer.body["issues"]
-                .as_array()
-                .map(|issues| {
-                    issues
-                        .iter()
-                        .filter_map(|issue| issue["key"].as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default()
+    answer.map_or_default(|answer| {
+        answer.body["issues"].as_array().map_or_default(|issues| {
+            issues
+                .iter()
+                .filter_map(|issue| issue["key"].as_str().map(str::to_owned))
+                .collect()
         })
-        .unwrap_or_default()
+    })
 }
 
 #[must_use]
