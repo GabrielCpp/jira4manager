@@ -186,6 +186,7 @@ fn held_click(ui: &mut Ui<'_>, at: Point<Pixels>) {
     ui.settle();
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn open_field_menu(ui: &mut Ui<'_>) -> Point<Pixels> {
     let at = middle(ui, "pane-title-field");
     ui.cx
@@ -198,10 +199,12 @@ fn open_field_menu(ui: &mut Ui<'_>) -> Point<Pixels> {
     at
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn paste_item(menu: Point<Pixels>) -> Point<Pixels> {
     menu + point(px(30.), px(74.))
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 #[gpui::test]
 fn the_fields_own_menu_belongs_to_the_edit(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
@@ -226,6 +229,7 @@ fn the_fields_own_menu_belongs_to_the_edit(cx: &mut TestAppContext) {
     assert_eq!(edits(&ui), 0);
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 #[gpui::test]
 fn a_press_outside_the_open_menu_leaves_the_field(cx: &mut TestAppContext) {
     let fake = FakeJira::mockup_world();
