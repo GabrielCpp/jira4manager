@@ -24,7 +24,7 @@ fn row_id(key: &str) -> String {
     format!("epic-child-{key}")
 }
 
-fn remove_id(key: &str) -> String {
+pub fn remove_id(key: &str) -> String {
     format!("{}-remove", row_id(key))
 }
 
@@ -211,11 +211,18 @@ impl ChildRowFocus {
         self.held.as_deref()
     }
 
-    pub fn apply(&mut self, main: Option<&MainView>) {
+    pub fn apply(&mut self, main: Option<&MainView>, suppress_focus: bool) {
         let asked = main
             .and_then(|main| main.pane.as_ref())
             .and_then(|pane| pane.epic_parts.as_ref())
             .and_then(|parts| parts.focus.as_ref());
+        if suppress_focus {
+            if let Some(asked) = asked {
+                self.seen = Some(asked.serial);
+            }
+            self.due = None;
+            return;
+        }
         if let Some(asked) = asked
             && self.seen.replace(asked.serial) != Some(asked.serial)
         {

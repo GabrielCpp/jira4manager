@@ -30,6 +30,7 @@ pub const LABEL_MAX: f32 = 110.;
 enum Variant {
     Plain,
     Primary,
+    Danger,
     Ghost,
     Link,
     InlineLink,
@@ -283,6 +284,12 @@ impl Btn {
     }
 
     #[must_use]
+    pub fn danger(mut self) -> Self {
+        self.variant = Variant::Danger;
+        self
+    }
+
+    #[must_use]
     pub fn ghost(mut self) -> Self {
         self.variant = Variant::Ghost;
         self
@@ -470,6 +477,7 @@ impl Btn {
         button = match self.variant {
             Variant::Plain => labelled(button, shown),
             Variant::Primary => labelled(button, shown).primary(),
+            Variant::Danger => labelled(button, shown).danger(),
             Variant::Ghost => labelled(button, shown).ghost(),
             Variant::Link => labelled(button, shown).link(),
             Variant::InlineLink => as_inline_link(button, shown, self.highlights, window, cx),
@@ -519,32 +527,42 @@ impl Btn {
         if let Some(text) = self.tooltip {
             button = Aria(button).aria_description(text.clone()).0.tooltip(text);
         }
-        if let Some(handler) = self.handler {
-            if self.assistive {
-                button = on_assistive(button, &handler);
-            }
-            button = button.on_click(move |_, window, app| handler(window, app));
-        }
-        if let Some(press) = self.press {
-            button = button.on_click(move |event, window, app| {
-                let by = if event.is_keyboard() {
-                    Press::Keyboard
-                } else {
-                    Press::Pointer
-                };
-                press(by, window, app);
-            });
-        }
-        if let Some(tick) = self.tick {
-            button = button.on_click(move |event, window, app| {
-                app.stop_propagation();
-                if !entered(event) {
-                    tick(event.modifiers().shift, window, app);
-                }
-            });
-        }
-        button
+        apply_handlers(button, self.assistive, self.handler, self.press, self.tick)
     }
+}
+
+fn apply_handlers(
+    mut button: Button,
+    assistive: bool,
+    handler: Option<Handler>,
+    press: Option<Pressed>,
+    tick: Option<Ticked>,
+) -> Button {
+    if let Some(handler) = handler {
+        if assistive {
+            button = on_assistive(button, &handler);
+        }
+        button = button.on_click(move |_, window, app| handler(window, app));
+    }
+    if let Some(press) = press {
+        button = button.on_click(move |event, window, app| {
+            let by = if event.is_keyboard() {
+                Press::Keyboard
+            } else {
+                Press::Pointer
+            };
+            press(by, window, app);
+        });
+    }
+    if let Some(tick) = tick {
+        button = button.on_click(move |event, window, app| {
+            app.stop_propagation();
+            if !entered(event) {
+                tick(event.modifiers().shift, window, app);
+            }
+        });
+    }
+    button
 }
 
 fn spinning(button: Button) -> Button {

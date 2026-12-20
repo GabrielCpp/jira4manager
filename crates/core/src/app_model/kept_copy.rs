@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use jira_api::JiraError;
 
-use super::{AppModel, Cmd, Msg, Place};
+use super::{AppModel, Cmd, CopyDeleteBanner, Msg, PendingSignOut, Place};
 use crate::copy;
 use crate::snapshot::{CoreEvent, MessageKind, SettingsTarget};
 use crate::state::kept_copy::{
@@ -12,7 +12,8 @@ use crate::state::kept_copy::{
 
 impl AppModel {
     fn live_epoch(&self) -> Option<u64> {
-        (self.place == Place::Main).then_some(self.epoch)
+        (self.place == Place::Main && !self.signing_out && self.sign_out_prompt.is_none())
+            .then_some(self.epoch)
     }
 
     pub(super) fn ask_for_folder(&mut self, opener: SettingsTarget) -> Vec<Cmd> {
@@ -43,19 +44,23 @@ impl AppModel {
     }
 
     pub(super) fn turn_off_copy(&mut self) -> Vec<Cmd> {
-        if self.settings.is_none() {
+        let Some(pane) = &mut self.settings else {
             return Vec::new();
-        }
+        };
         let next = self.delete_serial + 1;
         let Some((folder, site)) = self.kept_copy.turn_off(next) else {
             return Vec::new();
         };
+        pane.asked = Some(SettingsTarget::Keep);
+        self.start_copy_delete(next, folder, site)
+    }
+
+    fn start_copy_delete(&mut self, next: u64, folder: PathBuf, site: String) -> Vec<Cmd> {
         self.delete_serial = next;
         self.active_delete = Some(next);
         self.copy_delete_banner = None;
         if let Some(pane) = &mut self.settings {
             pane.refusal = None;
-            pane.asked = Some(SettingsTarget::Keep);
         }
         let mut cmds = self.save_copy_config();
         cmds.push(Cmd::DeleteCopy {
@@ -130,16 +135,77 @@ impl AppModel {
         }
     }
 
+    pub(super) fn delete_copy_and_sign_out(&mut self) -> Vec<Cmd> {
+        if self.place != Place::Main || self.signing_out {
+            return Vec::new();
+        }
+        if self
+            .sign_out_prompt
+            .as_ref()
+            .is_none_or(|prompt| prompt.deleting.is_some())
+        {
+            return Vec::new();
+        }
+        let next = self.delete_serial + 1;
+        let Some((folder, site)) = self.kept_copy.turn_off_for_sign_out(next) else {
+            return Vec::new();
+        };
+        if let Some(prompt) = &mut self.sign_out_prompt {
+            prompt.deleting = Some(next);
+        }
+        self.start_copy_delete(next, folder, site)
+    }
+
+    pub(super) fn finish_sign_out_copy(&mut self, pending: Option<PendingSignOut>) -> Vec<Cmd> {
+        match pending {
+            Some(PendingSignOut::Keep) => {
+                self.kept_copy.turn_off_keeping_files();
+                self.save_copy_config()
+            }
+            Some(PendingSignOut::DeleteWithBanner(banner)) => {
+                if let Some(banner) = banner {
+                    self.copy_delete_banner = Some(banner);
+                }
+                Vec::new()
+            }
+            None => Vec::new(),
+        }
+    }
+
+    fn next_delete_banner(&mut self, folder: &Path, failed: usize) -> Option<CopyDeleteBanner> {
+        if failed == 0 {
+            return None;
+        }
+        self.banner_serial += 1;
+        let shown = shown_path(folder, self.home.as_deref());
+        Some(CopyDeleteBanner {
+            serial: self.banner_serial,
+            text: copy::copy_not_deleted(failed, &shown),
+        })
+    }
+
     fn copy_deleted(&mut self, serial: u64, folder: &Path, failed: usize) -> Vec<Cmd> {
+        if self.place == Place::Main
+            && self
+                .sign_out_prompt
+                .as_ref()
+                .and_then(|prompt| prompt.deleting)
+                == Some(serial)
+        {
+            self.kept_copy.deleted(serial);
+            self.active_delete = None;
+            self.sign_out_prompt = None;
+            let banner = self.next_delete_banner(folder, failed);
+            return self.begin_sign_out(Some(PendingSignOut::DeleteWithBanner(banner)));
+        }
         let settled_turn_off = self.kept_copy.deleted(serial);
         if self.place == Place::Main && settled_turn_off {
             self.answer_focus(SettingsTarget::Keep);
         }
-        if self.place == Place::Main && self.active_delete == Some(serial) {
+        if self.active_delete == Some(serial) {
             self.active_delete = None;
-            if failed >= 1 {
-                let shown = shown_path(folder, self.home.as_deref());
-                self.copy_delete_banner = Some(copy::copy_not_deleted(failed, &shown));
+            if let Some(banner) = self.next_delete_banner(folder, failed) {
+                self.copy_delete_banner = Some(banner);
             }
         }
         Vec::new()

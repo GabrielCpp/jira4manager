@@ -11,7 +11,7 @@ use crate::views::header::MENU_ID;
 use crate::views::layout::Band;
 use crate::views::list_end;
 use crate::views::windowed;
-use crate::views::{settings, sidebar};
+use crate::views::{settings, sidebar, sign_out_prompt};
 
 pub const FOCUS_TRIES: u8 = 3;
 const SWAPS: [(&str, &str); 2] = [
@@ -19,7 +19,7 @@ const SWAPS: [(&str, &str); 2] = [
     ("epic-pane-close", "epic-pane-back"),
 ];
 const MOVED_BY_WIDTH: [&str; 3] = ["prop-", "status-", settings::PREFIX];
-const SIDEBAR_PREFIXES: [&str; 4] = ["project-", "projects-retry", "sign-out", "sidebar-"];
+const SIDEBAR_PREFIXES: [&str; 3] = ["project-", "projects-retry", "sidebar-"];
 const PANE_PREFIXES: [&str; 9] = [
     "epic-pane",
     "epic-child-",
@@ -55,6 +55,10 @@ pub fn keep_focus<T: 'static>(
     cx: &mut Context<T>,
 ) {
     if !homes.root.is_focused(window) && homes.root.contains_focused(window, cx) {
+        return;
+    }
+    if let Some(prompt) = &main.sign_out_prompt {
+        sign_out_prompt::hold_focus(prompt.deleting, false, window, cx);
         return;
     }
     if let Some(create) = &main.create {
@@ -196,12 +200,19 @@ impl PaneFocus {
         before: Option<&MainView>,
         after: Option<&MainView>,
         focused: Option<String>,
+        suppress_focus: bool,
     ) {
-        self.held = focused;
         let Some(after) = after else {
+            self.held = None;
             self.due = None;
             return;
         };
+        if suppress_focus {
+            self.held = None;
+            self.due = None;
+            return;
+        }
+        self.held = focused;
         self.apply_pane(before, after);
         self.apply_settings(before, after);
     }
@@ -263,10 +274,16 @@ impl PaneFocus {
         &mut self,
         filled: Option<bool>,
         settings_shown: bool,
+        suppress_focus: bool,
         band: Band,
         held: Option<&str>,
     ) {
         let crossed = self.band.replace(band).is_some_and(|was| was != band);
+        let before = std::mem::replace(&mut self.filled, filled);
+        if suppress_focus {
+            self.due = None;
+            return;
+        }
         let moved = held
             .filter(|held| crossed && MOVED_BY_WIDTH.iter().any(|prefix| held.starts_with(prefix)));
         if let Some(moved) = moved {
@@ -276,6 +293,7 @@ impl PaneFocus {
             && band == Band::Narrow
             && held.is_some_and(|held| {
                 held == sidebar::SETTINGS_ID
+                    || held == sidebar::SIGN_OUT_ID
                     || SIDEBAR_PREFIXES
                         .iter()
                         .any(|prefix| held.starts_with(prefix))
@@ -283,7 +301,6 @@ impl PaneFocus {
         if undocked {
             self.due = Some(Due::Control(MENU_ID.to_owned()));
         }
-        let before = std::mem::replace(&mut self.filled, filled);
         let (Some(before), Some(filled)) = (before, filled) else {
             return;
         };
@@ -332,6 +349,11 @@ impl PaneFocus {
         cx: &mut Context<T>,
     ) {
         let held = self.held.take();
+        if let Some(prompt) = &main.sign_out_prompt {
+            self.due = None;
+            sign_out_prompt::hold_focus(prompt.deleting, false, window, cx);
+            return;
+        }
         match self.due.take() {
             Some(Due::Control(id)) => {
                 a11y::focus(&id, window, cx);
