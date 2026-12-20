@@ -17,7 +17,7 @@ fn fixture(name: &str) -> Value {
 }
 
 fn markdown(name: &str) -> String {
-    let text = file(&format!("fixtures/adf/{name}.md"));
+    let text = file(&format!("fixtures/adf/{name}.md")).replace("\r\n", "\n");
     text.strip_suffix('\n').unwrap().to_owned()
 }
 
