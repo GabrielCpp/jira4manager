@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -342,7 +342,14 @@ fn text_system() -> Arc<dyn PlatformTextSystem> {
     FONTS.clone()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn text_system() -> Arc<dyn PlatformTextSystem> {
+    static FONTS: LazyLock<Arc<gpui_apple::AppleTextSystem>> =
+        LazyLock::new(|| Arc::new(gpui_apple::AppleTextSystem::new()));
+    FONTS.clone()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn text_system() -> Arc<dyn PlatformTextSystem> {
     gpui_platform::current_platform(true).text_system()
 }
