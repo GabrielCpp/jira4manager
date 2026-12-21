@@ -72,7 +72,7 @@ fn looks_like_an_ip(host: &str) -> bool {
 }
 
 fn is_loopback(host: &str) -> bool {
-    host == "localhost" || host == "127.0.0.1"
+    host == "localhost" || host.ends_with(".localhost") || host == "127.0.0.1"
 }
 
 impl Site {

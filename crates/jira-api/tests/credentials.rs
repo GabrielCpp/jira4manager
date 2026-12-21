@@ -206,6 +206,7 @@ fn http_to_loopback_needs_the_allowance() {
         "http://localhost:8080",
         "http://localhost",
         "http://127.0.0.1",
+        "http://jira.localhost:8080",
     ] {
         assert_eq!(resolved(raw, LoopbackHttp::Allowed), raw.to_owned());
         assert_eq!(
