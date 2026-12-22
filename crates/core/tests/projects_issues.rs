@@ -2,9 +2,10 @@
 
 use std::time::Duration;
 
+use j4m_core::copy::{self, ListPlace};
 use j4m_core::snapshot::{IssuesState, ListEnd, ListKind, ProjectsView, RowView};
 use j4m_core::test_support::{CoreHarness, TEST_EMAIL, TEST_SITE, TEST_TOKEN};
-use j4m_core::{Config, Intent, View, copy};
+use j4m_core::{Config, Intent, View};
 use jira_api::JiraError;
 use jira_api::local_jira::{Call, FakeJira};
 use jira_api::scenario;
@@ -226,7 +227,7 @@ fn each_project_keeps_its_own_state_across_switches() {
         list_end(&harness, ListKind::Open),
         Some(ListEnd::Unreadable {
             line: ("Jira answered with 500 Internal Server Error").to_owned(),
-            name: copy::TRY_AGAIN.to_owned(),
+            name: copy::try_again_in(ListPlace::Issues(ListKind::Open), 0),
         })
     );
     assert_eq!(saved_project(&harness).as_deref(), Some("CASE"));
@@ -311,7 +312,7 @@ fn the_empty_state_is_hidden_while_an_error_shows() {
         Some(ends[0].end.clone()),
         Some(ListEnd::Unreadable {
             line: ("Jira answered with 500 Internal Server Error").to_owned(),
-            name: copy::TRY_AGAIN.to_owned(),
+            name: copy::try_again_in(ListPlace::Issues(ListKind::Open), 0),
         })
     );
 }
@@ -325,7 +326,7 @@ fn a_refused_group_search_names_the_status_in_its_group_and_try_again_loads_the_
         list_end(&harness, ListKind::Open),
         Some(ListEnd::Unreadable {
             line: ("Jira answered with 500 Internal Server Error").to_owned(),
-            name: copy::TRY_AGAIN.to_owned(),
+            name: copy::try_again_in(ListPlace::Issues(ListKind::Open), 0),
         })
     );
     assert_eq!(banner_text(&harness), None);
@@ -351,7 +352,7 @@ fn a_search_with_no_answer_for_30_seconds_says_jira_could_not_be_reached() {
         list_end(&harness, ListKind::Open),
         Some(ListEnd::Unreadable {
             line: (copy::ISSUES_NOT_REACHED).to_owned(),
-            name: copy::TRY_AGAIN.to_owned(),
+            name: copy::try_again_in(ListPlace::Issues(ListKind::Open), 0),
         })
     );
     retry_list(&harness, ListKind::Open);

@@ -5,7 +5,7 @@ use super::create::{
 };
 use super::{main, model, select, send, server_error, sign_in};
 use crate::app_model::{AppModel, Cmd, EpicsOpened, Msg, NewRow};
-use crate::copy;
+use crate::copy::{self, ListPlace};
 use crate::snapshot::{
     CreateReturn, EpicRowView, EpicsContent, EpicsView, Intent, ListEnd, ListEndView, ListId,
     NewEpic, Opens, ProgressView, Screen, ViewKind,
@@ -62,12 +62,12 @@ pub(super) fn listing(rows: Vec<IssueRow>, cut_off: bool) -> Listing {
     Listing { rows, cut_off }
 }
 
-pub(super) fn failed_first_page(list: ListId) -> ListEndView {
+pub(super) fn failed_first_page(list: ListId, place: ListPlace<'_>) -> ListEndView {
     ListEndView {
         list,
         end: ListEnd::PageFailed {
             line: copy::page_failed_line(0),
-            name: copy::TRY_AGAIN.to_owned(),
+            name: copy::try_again_in(place, 0),
         },
     }
 }
@@ -260,7 +260,10 @@ fn new_epic_is_disabled_until_the_types_answer_and_stays_enabled_over_later_fail
     assert!(matches!(
         epics_view(&model).content,
         EpicsContent::Groups { groups, ends, .. }
-            if groups.is_empty() && ends == [failed_first_page(ListId::Epics(ListKind::Open))]
+            if groups.is_empty() && ends == [failed_first_page(
+                    ListId::Epics(ListKind::Open),
+                    ListPlace::Epics(ListKind::Open),
+                )]
     ));
     assert_eq!(epics_view(&model).new_epic, NewEpic::Enabled);
 }
@@ -456,7 +459,7 @@ fn a_new_row_joins_a_cut_off_list_and_leaves_its_end_as_it_was() {
         list: ListId::Epics(ListKind::Open),
         end: ListEnd::More {
             line: copy::cut_off_line(20),
-            name: copy::load_more_name(20),
+            name: copy::load_more_in(ListPlace::Epics(ListKind::Open), 20),
             busy: false,
         },
     };
@@ -476,7 +479,7 @@ fn a_new_row_joins_a_cut_off_list_and_leaves_its_end_as_it_was() {
     let end = ListEndView {
         end: ListEnd::More {
             line: copy::cut_off_line(21),
-            name: copy::load_more_name(21),
+            name: copy::load_more_in(ListPlace::Epics(ListKind::Open), 21),
             busy: false,
         },
         ..end
@@ -506,7 +509,10 @@ fn a_failed_first_page_offers_try_again_and_pressing_it_asks_the_page_again() {
     assert!(matches!(
         view.content,
         EpicsContent::Groups { groups, ends, .. }
-            if groups.is_empty() && ends == [failed_first_page(ListId::Epics(ListKind::Open))]
+            if groups.is_empty() && ends == [failed_first_page(
+                    ListId::Epics(ListKind::Open),
+                    ListPlace::Epics(ListKind::Open),
+                )]
     ));
     let cmds = send(
         &mut model,

@@ -226,7 +226,10 @@ fn a_failed_first_page_keeps_the_description_and_try_again_reads_it_again() {
     let (fake, epics, harness) = open_case();
     fake.refuse_next(Call::SearchChildren, 500);
     choose_epic(&harness, &epics.with_children);
-    assert_eq!(children_end(&harness), Some(page_failed(0)));
+    assert_eq!(
+        children_end(&harness),
+        Some(page_failed(ListId::Children, 0))
+    );
     assert_eq!(label(&harness), copy::PROGRESS_UNAVAILABLE);
     assert_eq!(child_keys(&harness), Vec::<String>::new());
     assert!(description_shown(&harness));
@@ -238,7 +241,10 @@ fn a_failed_first_page_keeps_the_description_and_try_again_reads_it_again() {
     assert_eq!(children(&harness), ChildrenView::Loading);
     held.release();
     harness.settle();
-    assert_eq!(children_end(&harness), Some(page_failed(0)));
+    assert_eq!(
+        children_end(&harness),
+        Some(page_failed(ListId::Children, 0))
+    );
     press_end(&harness, ListId::Children);
     harness.settle();
     assert_eq!(child_rows(&harness).len(), 3);

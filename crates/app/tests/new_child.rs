@@ -17,9 +17,9 @@ use support::{
 };
 
 use support::epics::{
-    assert_role, case_world, child_keys, children_end, children_shown, counted, end_text, epics_of,
-    focus_is, go_epics, intake_key, intake_world, label, open_dialog, open_epic, open_project_epic,
-    pane_counted, pane_progress, progress, row,
+    CHILDREN, assert_role, case_world, child_keys, children_end, children_shown, counted, end_text,
+    epics_of, focus_is, go_epics, intake_key, intake_world, label, open_dialog, open_epic,
+    open_project_epic, pane_counted, pane_progress, progress, row,
 };
 
 mod support;
@@ -133,7 +133,7 @@ fn new_child_issue_is_offered_beside_rows_the_empty_text_and_the_load_more_end(
 
     ui.click(&row(&capped));
     ui.await_has("epic-children-end");
-    assert_eq!(children_end(&mut ui), Some(end_text(1000, true)));
+    assert_eq!(children_end(&mut ui), Some(end_text(CHILDREN, 1000, true)));
     assert_role(&mut ui, NEW_CHILD, Role::Button, "New child issue");
 }
 
@@ -147,7 +147,7 @@ fn a_failed_first_children_page_hides_new_child_issue_until_try_again_answers(
 
     ui.click(&row(&epics.with_children));
 
-    assert_eq!(children_end(&mut ui), Some(end_text(0, false)));
+    assert_eq!(children_end(&mut ui), Some(end_text(CHILDREN, 0, false)));
     none(ui.find(NEW_CHILD));
     let held = fake.hold(Call::SearchChildren);
     ui.click("epic-children-more");
@@ -706,7 +706,7 @@ fn a_child_made_in_a_cut_off_epic_joins_its_rows_and_keeps_the_end_and_the_cut_o
     let row_progress = format!("{}-progress", row(&epic));
     assert_eq!(children_shown(&ui), 1000);
     assert_eq!(label(&mut ui), "250 of 1,000+ done");
-    assert_eq!(children_end(&mut ui), Some(end_text(1000, true)));
+    assert_eq!(children_end(&mut ui), Some(end_text(CHILDREN, 1000, true)));
     assert_eq!(ui.label(&row_progress), "250 of 1,000+ children done");
     let searches = ui.rig.requests_of(Call::SearchChildren).len();
 
@@ -716,7 +716,7 @@ fn a_child_made_in_a_cut_off_epic_joins_its_rows_and_keeps_the_end_and_the_cut_o
     assert_eq!(ui.rig.requests_of(Call::ReadRow).len(), 1);
     assert_eq!(children_shown(&ui), 1001);
     assert_eq!(label(&mut ui), "250 of 1,001+ done");
-    assert_eq!(children_end(&mut ui), Some(end_text(1001, true)));
+    assert_eq!(children_end(&mut ui), Some(end_text(CHILDREN, 1001, true)));
     assert_eq!(ui.label(&row_progress), "250 of 1,000+ children done");
     assert_eq!(ui.rig.requests_of(Call::SearchChildren).len(), searches);
 }

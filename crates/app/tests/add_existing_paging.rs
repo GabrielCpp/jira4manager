@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use gpui::{Role, TestAppContext};
-use j4m_core::copy;
+use j4m_core::copy::{self, ListPlace};
 use jira_api::local_jira::{Call, FakeGroup, ListFault};
 use jira_api::scenario;
 use jira_api::scenario::parent_of;
@@ -347,7 +347,10 @@ fn a_failed_first_page_of_a_refresh_keeps_the_rows_and_try_again_starts_over(
 
     assert_eq!(listed(&mut ui), before);
     assert_eq!(count(&mut ui), "2,000+ issues");
-    assert_eq!(more(&mut ui), Some((copy::TRY_AGAIN.to_owned(), false)));
+    assert_eq!(
+        more(&mut ui),
+        Some((copy::try_again_in(ListPlace::AddExisting, 2000), false))
+    );
     ui.click(MORE);
     settle_until(&mut ui, shows("1,000 shown. Jira has more."));
     assert_eq!(count(&mut ui), "1,000+ issues");

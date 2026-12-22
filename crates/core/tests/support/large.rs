@@ -47,7 +47,7 @@ pub fn await_end(harness: &CoreHarness, end: &ListEnd) {
 pub fn cut_off_large() -> (FakeJira, CoreHarness) {
     let (fake, harness) = large(scenario::LARGE_OPEN);
     select_project(&harness, LARGE);
-    await_end(&harness, &more_end(1_000));
+    await_end(&harness, &more_end(ListKind::Open, 1_000));
     (fake, harness)
 }
 

@@ -7,7 +7,7 @@ use jira_api::{
 };
 
 use super::{AppModel, Cmd, DeleteReason, Msg, Opened, PageQuery};
-use crate::copy;
+use crate::copy::{self, ListPlace};
 use crate::copy_folder::{CopyFile, Wrote};
 use crate::jql::ListQuery;
 use crate::snapshot::{
@@ -875,7 +875,8 @@ fn a_failed_done_page_shows_in_the_done_group_and_trying_again_reads_it_again() 
     assert_eq!(done.list, ListId::Issues(ListKind::Done));
     assert!(matches!(
         done.end,
-        crate::snapshot::ListEnd::Unreadable { ref name, .. } if name == copy::TRY_AGAIN
+        crate::snapshot::ListEnd::Unreadable { ref name, .. }
+            if *name == copy::try_again_in(ListPlace::Issues(ListKind::Done), 0)
     ));
     assert!(toolbar(&model).show_done.on);
     assert_eq!(keys(&model), ["A-1"]);

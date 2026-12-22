@@ -2,11 +2,12 @@
 
 use std::time::Duration;
 
+use j4m_core::Intent;
+use j4m_core::copy::{self, ListPlace};
 use j4m_core::snapshot::{
     IssuesState, ListEnd, ListId, ListKind, PaneBody, RowView, Screen, Snapshot,
 };
 use j4m_core::test_support::{CoreHarness, jira_with_open_issues, open_issue_order, searches};
-use j4m_core::{Intent, copy};
 use jira_api::local_jira::{Call, FakeJira, Held};
 use session_support::relaunched;
 use support::{
@@ -277,7 +278,7 @@ fn fifteen_hundred_open_issues_stop_at_a_thousand_rows_with_load_more() {
     harness.settle();
     let shown = shown(&harness);
     assert_eq!(shown.rows.len(), 1000);
-    assert_eq!(shown.foot, Some(more_end(1000)));
+    assert_eq!(shown.foot, Some(more_end(ListKind::Open, 1000)));
     assert_eq!(shown.banner, None);
     assert_eq!(keys_of(&shown.rows), open_issue_order(&fake)[..1000]);
     assert_eq!(searches(&fake).len(), 10);
@@ -305,7 +306,7 @@ fn a_thousand_and_one_issues_stop_at_a_thousand_with_load_more_and_no_eleventh_r
     harness.settle();
     let shown = shown(&harness);
     assert_eq!(shown.rows.len(), 1000);
-    assert_eq!(shown.foot, Some(more_end(1000)));
+    assert_eq!(shown.foot, Some(more_end(ListKind::Open, 1000)));
     assert_eq!(searches(&fake).len(), 10);
 }
 
@@ -417,7 +418,7 @@ fn a_failed_later_page_keeps_its_rows_and_try_again_resumes_that_page_with_the_s
     await_page_failed(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
-    assert_eq!(failed.foot, Some(page_failed_end(100)));
+    assert_eq!(failed.foot, Some(page_failed_end(ListKind::Open, 100)));
     assert_eq!(failed.banner, None);
     let key = failed.rows[0].key.clone();
     let transition = with_change_in_flight(&harness, &fake, &key);
@@ -455,7 +456,7 @@ fn a_later_page_with_no_answer_in_30_seconds_fails_that_page_in_the_group() {
     await_page_failed(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
-    assert_eq!(failed.foot, Some(page_failed_end(100)));
+    assert_eq!(failed.foot, Some(page_failed_end(ListKind::Open, 100)));
     assert_eq!(failed.banner, None);
 }
 
@@ -510,7 +511,7 @@ fn a_later_page_429_with_no_usable_retry_after_fails_that_page_at_once() {
     await_page_failed(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
-    assert_eq!(failed.foot, Some(page_failed_end(100)));
+    assert_eq!(failed.foot, Some(page_failed_end(ListKind::Open, 100)));
     assert_eq!(searches(&fake).len(), 2);
 }
 
@@ -529,7 +530,7 @@ fn four_attempts_of_a_later_page_429_then_that_page_fails() {
     await_page_failed(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
-    assert_eq!(failed.foot, Some(page_failed_end(100)));
+    assert_eq!(failed.foot, Some(page_failed_end(ListKind::Open, 100)));
     assert_eq!(searches(&fake).len(), 5);
     harness.advance(Duration::from_secs(60));
     assert_eq!(searches(&fake).len(), 5);
@@ -563,7 +564,7 @@ fn a_429_wait_followed_by_a_503_fails_that_page() {
     await_page_failed(&harness);
     let failed = shown(&harness);
     assert_eq!(failed.rows.len(), 100);
-    assert_eq!(failed.foot, Some(page_failed_end(100)));
+    assert_eq!(failed.foot, Some(page_failed_end(ListKind::Open, 100)));
     assert_eq!(searches(&fake).len(), 3);
 }
 
@@ -579,7 +580,7 @@ fn a_429_with_no_retry_after_on_the_first_page_shows_the_failure_in_the_group() 
         shown(&harness).foot,
         Some(ListEnd::Unreadable {
             line: copy::issues_failure_line(&rate_limited(None)),
-            name: copy::TRY_AGAIN.to_owned(),
+            name: copy::try_again_in(ListPlace::Issues(ListKind::Open), 0),
         })
     );
     assert_eq!(shown(&harness).banner, None);

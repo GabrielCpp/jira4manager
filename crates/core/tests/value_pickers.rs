@@ -752,7 +752,10 @@ fn no_epic_ends_at_a_thousand_with_load_more_and_a_done_epic_lists_in_the_done_l
 
     filter_by(&harness, Pill::Epic, "No epic");
 
-    assert_eq!(open_end(&harness), Some(support::more_end(1_000)));
+    assert_eq!(
+        open_end(&harness),
+        Some(support::more_end(ListKind::Open, 1_000))
+    );
     assert!(view_count(&harness).unwrap().ends_with("+ issues"));
     assert!(open_jqls(&fake).pop().unwrap().contains("parent is EMPTY"));
 

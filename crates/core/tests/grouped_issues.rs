@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
+use j4m_core::Intent;
 use j4m_core::clock::Clock;
+use j4m_core::copy::{self, ListPlace};
 use j4m_core::snapshot::{Category, Indicator, IssuesState, ListEnd, ListKind};
 use j4m_core::test_support::{CoreHarness, jira_with_open_issues};
-use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::local_jira::{Call, FakeJira, Recorded};
 use jira_api::scenario;
@@ -167,7 +168,7 @@ fn a_failed_done_read_fails_the_done_group_alone_and_try_again_sends_only_a_done
         list_end(&harness, ListKind::Done),
         Some(ListEnd::Unreadable {
             line: failure.clone(),
-            name: copy::TRY_AGAIN.to_owned(),
+            name: copy::try_again_in(ListPlace::Issues(ListKind::Done), 0),
         })
     );
     fake.clear_requests();
@@ -184,7 +185,7 @@ fn a_failed_done_read_fails_the_done_group_alone_and_try_again_sends_only_a_done
         list_end(&harness, ListKind::Done),
         Some(ListEnd::Unreadable {
             line: failure.clone(),
-            name: copy::TRY_AGAIN.to_owned(),
+            name: copy::try_again_in(ListPlace::Issues(ListKind::Done), 0),
         })
     );
     retry_list(&harness, ListKind::Done);
@@ -451,7 +452,7 @@ fn a_later_done_page_failing_keeps_show_done_on_and_try_again_resumes_it() {
     assert_eq!(banner(&harness), None);
     assert_eq!(
         list_end(&harness, ListKind::Done),
-        Some(page_failed_end(100))
+        Some(page_failed_end(ListKind::Done, 100))
     );
     load_more_of(&harness, ListKind::Done);
     harness.settle_until(|_| done_rows(&harness) == 151);
@@ -676,7 +677,7 @@ fn a_later_page_failing_again_on_try_again_fails_that_page_again_over_the_same_r
     await_page_failed(&harness, ListKind::Open);
     assert_eq!(
         list_end(&harness, ListKind::Open),
-        Some(page_failed_end(100))
+        Some(page_failed_end(ListKind::Open, 100))
     );
     assert_eq!(banner(&harness), None);
     assert_eq!(row_keys(&harness).len(), 100);

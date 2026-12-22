@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
-use j4m_core::copy;
+use j4m_core::copy::{self, ListPlace};
+use j4m_core::snapshot::ListKind;
 use j4m_core::test_support::jira_with_open_issues;
 use jira_api::JiraError;
 use jira_api::local_jira::{Call, FakeGroup, FakeJira};
@@ -92,7 +93,7 @@ fn a_cut_off_group_shows_a_thousand_rows_with_load_more_and_never_the_cap_notice
     assert_eq!(ui.node("issues-open-more").role, Role::Button);
     assert_eq!(
         ui.node("issues-open-more").label,
-        copy::load_more_name(1000)
+        copy::load_more_in(ListPlace::Issues(ListKind::Open), 1000)
     );
     assert!(!ui.has("issues-cap"));
     assert!(!ui.has("issues-first-page"));
@@ -115,7 +116,10 @@ fn a_later_page_failure_keeps_the_rows_and_offers_try_again_in_its_group(cx: &mu
     let (fake, mut ui) = failed_second_page(cx);
     ui.scroll_to_end();
     assert_eq!(ui.loaded_rows().len(), 100);
-    assert_eq!(ui.node("issues-open-more").label, copy::TRY_AGAIN);
+    assert_eq!(
+        ui.node("issues-open-more").label,
+        copy::try_again_in(ListPlace::Issues(ListKind::Open), 100)
+    );
     let end = ui.node("issues-open-end");
     assert_eq!(end.role, Role::Alert);
     assert_eq!(end.label, copy::page_failed_line(100));

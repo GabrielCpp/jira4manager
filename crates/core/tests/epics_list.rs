@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
 use j4m_core::snapshot::{
-    Category, EpicsContent, Indicator, ListEnd, ListEndView, PaneBody, ProgressView, Screen,
-    ViewKind,
+    Category, EpicsContent, Indicator, ListEnd, ListEndView, ListId, PaneBody, ProgressView,
+    Screen, ViewKind,
 };
 use j4m_core::test_support::{CoreHarness, TEST_TOKEN, epics_open};
 use j4m_core::{Intent, copy};
@@ -176,7 +176,7 @@ fn a_failed_type_read_is_the_epics_error_and_try_again_loads_the_list() {
         epics_ends(&harness),
         vec![ListEndView {
             list: OPEN,
-            end: page_failed(0)
+            end: page_failed(OPEN, 0)
         }]
     );
     assert_eq!(sync(&harness), Some(Indicator::RefreshFailed));
@@ -223,7 +223,7 @@ fn a_failed_level_read_is_the_epics_error_with_no_search() {
 
     let harness = epics_open(&fake, "CASE");
 
-    assert_eq!(epics_end(&harness, OPEN), Some(page_failed(0)));
+    assert_eq!(epics_end(&harness, OPEN), Some(page_failed(OPEN, 0)));
     assert_eq!(searches(&fake), 0);
 }
 
@@ -378,7 +378,7 @@ fn a_failed_done_page_keeps_the_toggle_on_and_try_again_adds_the_done_epics() {
     toggle_done(&harness);
 
     assert!(support::epics::epics_view(&harness).show_done.on);
-    assert_eq!(epics_end(&harness, DONE), Some(page_failed(0)));
+    assert_eq!(epics_end(&harness, DONE), Some(page_failed(DONE, 0)));
     assert_eq!(sorted_epic_keys(&harness), open_keys(&epics));
     press_end(&harness, DONE);
     assert_eq!(epics_end(&harness, DONE), None);
@@ -447,7 +447,7 @@ fn a_failed_first_page_shows_the_failed_end_and_try_again_loads() {
     let (fake, epics) = case_epics();
     fake.refuse_next(Call::SearchEpicRows, 500);
     let harness = epics_open(&fake, "CASE");
-    assert_eq!(epics_end(&harness, OPEN), Some(page_failed(0)));
+    assert_eq!(epics_end(&harness, OPEN), Some(page_failed(OPEN, 0)));
     assert_eq!(count_text(&harness).as_deref(), Some(copy::NO_COUNT));
     let held = fake.hold(Call::SearchEpicRows);
 
@@ -470,7 +470,7 @@ fn more_than_a_thousand_epics_end_at_a_thousand_and_load_more_brings_the_rest() 
 
     assert_eq!(epic_keys(&harness).len(), 1000);
     await_progress_queries(&harness, 10);
-    assert_eq!(epics_end(&harness, OPEN), Some(more(1000)));
+    assert_eq!(epics_end(&harness, OPEN), Some(more(OPEN, 1000)));
     assert_eq!(count_text(&harness).as_deref(), Some("1,000+ epics"));
     assert_eq!(requests_to(&fake, Call::SearchProgress).len(), 10);
     press_end(&harness, OPEN);
@@ -678,7 +678,11 @@ fn every_epics_error_shows_a_failed_end_and_never_the_token() {
         harness.sign_in();
         fake.fail_next(call, refused());
         show(&harness, ViewKind::Epics);
-        assert_eq!(epics_end(&harness, OPEN), Some(page_failed(0)), "{call:?}");
+        assert_eq!(
+            epics_end(&harness, OPEN),
+            Some(page_failed(OPEN, 0)),
+            "{call:?}"
+        );
         assert!(!format!("{:?}", harness.snapshot()).contains(TEST_TOKEN));
     }
     let (fake, epics) = case_epics();
@@ -688,12 +692,15 @@ fn every_epics_error_shows_a_failed_end_and_never_the_token() {
 
     fake.fail_next(Call::SearchDoneEpics, refused());
     toggle_done(&harness);
-    assert_eq!(epics_end(&harness, DONE), Some(page_failed(0)));
+    assert_eq!(epics_end(&harness, DONE), Some(page_failed(DONE, 0)));
 
     fake.fail_next(Call::SearchChildren, refused());
     fake.fail_next(Call::ReadIssue, refused());
     harness.send(Intent::SelectEpic { key: epics.to_do });
-    assert_eq!(support::epics::children_end(&harness), Some(page_failed(0)));
+    assert_eq!(
+        support::epics::children_end(&harness),
+        Some(page_failed(ListId::Children, 0))
+    );
     assert_eq!(
         epic_pane(&harness).body,
         PaneBody::Failed("HTTP 400: No access for [token hidden].".to_string())
@@ -735,9 +742,12 @@ fn an_error_that_echoes_the_token_never_shows_it() {
 
     let shown = format!("{:?}", harness.snapshot());
 
-    assert_eq!(epics_end(&harness, DONE), Some(page_failed(0)));
+    assert_eq!(epics_end(&harness, DONE), Some(page_failed(DONE, 0)));
     assert!(progress_failure(&harness).is_some());
-    assert_eq!(support::epics::children_end(&harness), Some(page_failed(0)));
+    assert_eq!(
+        support::epics::children_end(&harness),
+        Some(page_failed(ListId::Children, 0))
+    );
     assert!(!shown.contains(TEST_TOKEN), "{shown}");
 }
 
@@ -855,7 +865,7 @@ fn show_done_turned_off_and_on_again_keeps_the_one_read_it_started() {
     first.release();
     harness.settle();
 
-    assert_eq!(epics_end(&harness, DONE), Some(page_failed(0)));
+    assert_eq!(epics_end(&harness, DONE), Some(page_failed(DONE, 0)));
     assert_eq!(requests_to(&fake, Call::SearchDoneEpics).len(), 1);
     assert_eq!(sorted_epic_keys(&harness), open_keys(&epics));
 }

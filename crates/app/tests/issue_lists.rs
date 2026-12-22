@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
 use gpui::{Role, TestAppContext};
-use j4m_core::copy;
+use j4m_core::copy::{self, ListPlace};
+use j4m_core::snapshot::ListKind;
 use j4m_core::test_support::jira_with_open_issues;
 use jira_api::local_jira::{Call, FakeGroup, FakeJira};
 use support::{Ui, failed_second_page, none};
@@ -26,7 +27,10 @@ fn a_cut_off_open_list_ends_in_a_line_and_a_load_more_button(cx: &mut TestAppCon
     assert_eq!(end.label, copy::cut_off_line(1000));
     let more = ui.node("issues-open-more");
     assert_eq!(more.role, Role::Button);
-    assert_eq!(more.label, copy::load_more_name(1000));
+    assert_eq!(
+        more.label,
+        copy::load_more_in(ListPlace::Issues(ListKind::Open), 1000)
+    );
     assert!(!more.disabled);
     assert!(!more.pending);
     none(ui.find("issues-done-end"));
@@ -165,7 +169,10 @@ fn an_end_out_of_view_is_drawn_and_tab_reaches_it_and_scrolls_it_into_view(
 #[gpui::test]
 fn tab_reaches_try_again_on_a_failed_end_out_of_view(cx: &mut TestAppContext) {
     let (fake, mut ui) = failed_second_page(cx);
-    assert_eq!(ui.label("issues-open-more"), copy::TRY_AGAIN);
+    assert_eq!(
+        ui.label("issues-open-more"),
+        copy::try_again_in(ListPlace::Issues(ListKind::Open), 100)
+    );
     ui.focus_node("issue-list");
 
     ui.tab_to("issues-open-more");

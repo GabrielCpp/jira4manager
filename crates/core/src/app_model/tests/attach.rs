@@ -10,7 +10,7 @@ use super::create_epic::{listing as epics_answer, load_answered, load_of as epic
 use super::members::{OTHER, dimmed_epics, marked_epics, membership, toast, under};
 use super::{send, server_error};
 use crate::app_model::{AppModel, Cmd, Msg};
-use crate::copy;
+use crate::copy::{self, ListPlace};
 use crate::snapshot::{
     CandidatesView, ChildrenView, Intent, ListEnd, ListId, MessageKind, ProgressView, Screen,
 };
@@ -319,7 +319,7 @@ fn the_first_page_is_awaited_then_fails_and_try_again_asks_it_again() {
         end_of(&model),
         Some(ListEnd::PageFailed {
             line: "0 shown. A page did not load.".to_owned(),
-            name: copy::TRY_AGAIN.to_owned()
+            name: copy::try_again_in(ListPlace::AddExisting, 0)
         })
     );
 
@@ -557,7 +557,7 @@ fn a_later_page_that_fails_keeps_the_rows_and_try_again_reads_it_again() {
         end_of(&model),
         Some(ListEnd::PageFailed {
             line: "100 shown. A page did not load.".to_owned(),
-            name: copy::TRY_AGAIN.to_owned()
+            name: copy::try_again_in(ListPlace::AddExisting, 100)
         })
     );
     let again = next_ask(&press_end(&mut model));
@@ -688,7 +688,7 @@ fn a_refresh_whose_first_page_fails_keeps_the_old_rows_and_try_again_reads_it_ag
         end_of(&model),
         Some(ListEnd::PageFailed {
             line: "2 shown. A page did not load.".to_owned(),
-            name: copy::TRY_AGAIN.to_owned(),
+            name: copy::try_again_in(ListPlace::AddExisting, 2),
         })
     );
     assert_eq!(picker(&model).unwrap().landed, landed);
@@ -720,7 +720,7 @@ fn a_refresh_whose_first_page_fails_over_a_cut_off_list_keeps_every_row_it_held(
         end_of(&model),
         Some(ListEnd::PageFailed {
             line: "1,000 shown. A page did not load.".to_owned(),
-            name: copy::TRY_AGAIN.to_owned(),
+            name: copy::try_again_in(ListPlace::AddExisting, 1_000),
         })
     );
     let retry = next_ask(&press_end(&mut model));
@@ -752,7 +752,7 @@ fn a_refresh_whose_first_page_fails_over_an_empty_list_reads_as_a_failed_first_p
         end_of(&model),
         Some(ListEnd::PageFailed {
             line: "0 shown. A page did not load.".to_owned(),
-            name: copy::TRY_AGAIN.to_owned(),
+            name: copy::try_again_in(ListPlace::AddExisting, 0),
         })
     );
 }

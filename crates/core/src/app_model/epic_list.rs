@@ -7,7 +7,7 @@ use super::issue_list::assignee_of;
 use super::list_end::{added, end_view, page_cmds};
 use super::membership::under;
 use super::{AppModel, Cmd, EpicsOpened, Gathered, Msg, NewRow, PageQuery, Place, timer};
-use crate::copy;
+use crate::copy::{self, ListPlace};
 use crate::snapshot::{
     Added, BoardTab, ChildRowView, ChildrenView, EpicGroupView, EpicParts, EpicRowView,
     EpicsContent, EpicsView, GroupHead, Indicator, Intent, KeyHint, ListEnd, ListEndView, ListId,
@@ -1409,7 +1409,13 @@ impl AppModel {
             || open.is_some_and(|list| matches!(list.phase, Phase::FailedEmpty { .. }));
         let mut ends: Vec<ListEndView> = kinds
             .iter()
-            .filter_map(|kind| end_view(ListId::Epics(*kind), memory.kept(*kind)?))
+            .filter_map(|kind| {
+                end_view(
+                    ListId::Epics(*kind),
+                    ListPlace::Epics(*kind),
+                    memory.kept(*kind)?,
+                )
+            })
             .collect();
         if missing_open {
             ends.insert(0, failed_first_page(ListKind::Open));
@@ -1543,7 +1549,7 @@ impl AppModel {
     fn children_view(&self, epic: &str, children: &EpicList, offered: bool) -> ChildrenView {
         let shown = &children.shown;
         let rows = shown.rows.rows();
-        let end = end_view(ListId::Children, children).map(Box::new);
+        let end = end_view(ListId::Children, ListPlace::Children, children).map(Box::new);
         let added = added(ListId::Children, children);
         if matches!(shown.phase, Phase::FailedEmpty { .. }) {
             return ChildrenView::Listed {
@@ -1611,7 +1617,7 @@ fn failed_first_page(kind: ListKind) -> ListEndView {
         list: ListId::Epics(kind),
         end: ListEnd::PageFailed {
             line: copy::page_failed_line(0),
-            name: copy::TRY_AGAIN.to_owned(),
+            name: copy::try_again_in(ListPlace::Epics(kind), 0),
         },
     }
 }

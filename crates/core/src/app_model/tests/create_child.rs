@@ -10,7 +10,7 @@ use super::create_epic::{
 use super::members::under;
 use super::{detail, kind, listed, main, select, send, server_error, settled};
 use crate::app_model::{AppModel, Cmd, Gathered, Msg, NewRow};
-use crate::copy;
+use crate::copy::{self, ListPlace};
 use crate::snapshot::{
     ChildrenView, EpicParts, Intent, ListEnd, ListEndView, ListId, Opens, ProgressView, Screen,
     Submit, ViewKind,
@@ -449,7 +449,10 @@ fn a_failed_first_page_of_the_children_reads_unavailable_with_try_again_and_no_r
             label: copy::PROGRESS_UNAVAILABLE.to_owned(),
             progress: ProgressView::Failed,
             rows: Vec::new(),
-            end: Some(Box::new(failed_first_page(ListId::Children))),
+            end: Some(Box::new(failed_first_page(
+                ListId::Children,
+                ListPlace::Children
+            ))),
             added: None,
         }
     );
@@ -687,7 +690,7 @@ fn a_child_made_in_a_cut_off_section_joins_it_and_leaves_the_cut_off_count_of_it
             list: ListId::Children,
             end: ListEnd::More {
                 line: copy::cut_off_line(21),
-                name: copy::load_more_name(21),
+                name: copy::load_more_in(ListPlace::Children, 21),
                 busy: false,
             },
         })

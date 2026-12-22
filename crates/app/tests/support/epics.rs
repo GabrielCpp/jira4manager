@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use gpui::{AppContext as _, Role, TestAppContext};
 use j4m_app::strings;
 use j4m_app::views::list_end;
-use j4m_core::copy;
+use j4m_core::copy::{self, ListPlace};
 use j4m_core::snapshot::{ChildrenView, EpicsContent, ListId, ListKind, Screen};
 use j4m_core::test_support::epics_listed;
 use jira_api::local_jira::FakeJira;
@@ -233,11 +233,19 @@ pub fn label(ui: &mut Ui<'_>) -> String {
     ui.label("epic-children-label")
 }
 
-pub fn end_text(shown: usize, more: bool) -> (String, String) {
+pub fn end_text(list: ListId, shown: usize, more: bool) -> (String, String) {
+    let place = match list {
+        ListId::Epics(kind) => ListPlace::Epics(kind),
+        ListId::Children => ListPlace::Children,
+        other => panic!("{other:?} is not an epics list"),
+    };
     if more {
-        (copy::cut_off_line(shown), copy::load_more_name(shown))
+        (copy::cut_off_line(shown), copy::load_more_in(place, shown))
     } else {
-        (copy::page_failed_line(shown), copy::TRY_AGAIN.to_owned())
+        (
+            copy::page_failed_line(shown),
+            copy::try_again_in(place, shown),
+        )
     }
 }
 

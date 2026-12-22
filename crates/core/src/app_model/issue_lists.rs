@@ -4,7 +4,7 @@ use super::attach::Landing;
 use super::board_filters::FilterScope;
 use super::list_end::{added, end_view, page_cmds};
 use super::{AppModel, Cmd, Msg, PageQuery, Place, timer};
-use crate::copy;
+use crate::copy::{self, ListPlace};
 use crate::jql::ListQuery;
 use crate::snapshot::{
     Added, FilterBarView, Intent, ListEndView, ListId, PickerTick, RefusedFilterView, TextBoxView,
@@ -44,7 +44,13 @@ pub(super) fn end_views(lists: &IssueLists) -> Vec<ListEndView> {
     lists
         .visible_kinds()
         .into_iter()
-        .filter_map(|kind| end_view(ListId::Issues(kind), lists.kept(kind)?))
+        .filter_map(|kind| {
+            end_view(
+                ListId::Issues(kind),
+                ListPlace::Issues(kind),
+                lists.kept(kind)?,
+            )
+        })
         .collect()
 }
 

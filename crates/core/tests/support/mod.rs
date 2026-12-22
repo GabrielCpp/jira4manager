@@ -15,6 +15,8 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use j4m_core::Intent;
+use j4m_core::copy::{self, ListPlace};
 use j4m_core::snapshot::{
     BacklogContent, BoardContent, BoardIntent, BoardTab, FilterBarView, GroupView, Indicator,
     IssuesState, IssuesView, ListEnd, ListEndView, ListId, ListKind, MainView, PaneBody, PaneView,
@@ -26,7 +28,6 @@ use j4m_core::test_support::{
     board_failure, board_line, board_loaded, board_ready, board_sync, card_keys, project_open,
     show_backlog, show_board, show_tab,
 };
-use j4m_core::{Intent, copy};
 use jira_api::JiraError;
 use jira_api::local_jira::{Call, FakeJira, FakeSection, Held, Recorded};
 
@@ -191,10 +192,10 @@ pub fn list_end(harness: &CoreHarness, kind: ListKind) -> Option<ListEnd> {
         .map(|end| end.end)
 }
 
-pub fn more_end(rows: usize) -> ListEnd {
+pub fn more_end(kind: ListKind, rows: usize) -> ListEnd {
     ListEnd::More {
         line: copy::cut_off_line(rows),
-        name: copy::load_more_name(rows),
+        name: copy::load_more_in(ListPlace::Issues(kind), rows),
         busy: false,
     }
 }
@@ -207,10 +208,10 @@ pub fn loading_end(rows: usize) -> ListEnd {
     }
 }
 
-pub fn page_failed_end(rows: usize) -> ListEnd {
+pub fn page_failed_end(kind: ListKind, rows: usize) -> ListEnd {
     ListEnd::PageFailed {
         line: copy::page_failed_line(rows),
-        name: copy::TRY_AGAIN.to_owned(),
+        name: copy::try_again_in(ListPlace::Issues(kind), rows),
     }
 }
 

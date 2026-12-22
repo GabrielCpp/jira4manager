@@ -55,7 +55,7 @@ fn a_refused_type_keeps_the_rows_the_tick_and_the_count_and_raises_jiras_message
     answered(&harness);
 
     assert_eq!(open_rows(&harness), 1_000);
-    assert_eq!(open_end(&harness), Some(more_end(1_000)));
+    assert_eq!(open_end(&harness), Some(more_end(ListKind::Open, 1_000)));
     assert_eq!(view_count(&harness).as_deref(), Some("1,000+ issues"));
     assert_eq!(ticked_types(&harness), ["Bug"]);
     assert_eq!(refused(&harness), Some(line(TYPE_INVALID, true, 1)));

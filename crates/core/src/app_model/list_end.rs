@@ -14,33 +14,33 @@ fn busy(line: String) -> ListEnd {
     }
 }
 
-fn page_failed(rows: usize) -> ListEnd {
+fn page_failed(place: ListPlace<'_>, rows: usize) -> ListEnd {
     ListEnd::PageFailed {
         line: copy::page_failed_line(rows),
-        name: copy::TRY_AGAIN.to_owned(),
+        name: copy::try_again_in(place, rows),
     }
 }
 
-fn page_end<Q>(
-    shown: &PagedList<Q>,
-    rows: usize,
-    load_more: impl FnOnce(usize) -> String,
-) -> Option<ListEnd> {
+fn page_end<Q>(shown: &PagedList<Q>, rows: usize, place: ListPlace<'_>) -> Option<ListEnd> {
     Some(match &shown.phase {
         Phase::Running { .. } if rows == 0 || shown.awaits_first_page() => ListEnd::Loading,
         Phase::Running { .. } => busy(copy::cut_off_line(rows)),
         Phase::CutOff { .. } => ListEnd::More {
             line: copy::cut_off_line(rows),
-            name: load_more(rows),
+            name: copy::load_more_in(place, rows),
             busy: false,
         },
-        Phase::PageFailed { .. } => page_failed(rows),
-        Phase::FailedEmpty { .. } => page_failed(0),
+        Phase::PageFailed { .. } => page_failed(place, rows),
+        Phase::FailedEmpty { .. } => page_failed(place, 0),
         Phase::Whole => return None,
     })
 }
 
-pub(super) fn end_view<Q>(list: ListId, kept: &KeptList<Q>) -> Option<ListEndView> {
+pub(super) fn end_view<Q>(
+    list: ListId,
+    place: ListPlace<'_>,
+    kept: &KeptList<Q>,
+) -> Option<ListEndView> {
     if kept.restart.is_some() {
         return None;
     }
@@ -48,9 +48,9 @@ pub(super) fn end_view<Q>(list: ListId, kept: &KeptList<Q>) -> Option<ListEndVie
     let end = match (&shown.phase, list) {
         (Phase::FailedEmpty { line }, ListId::Issues(_)) => ListEnd::Unreadable {
             line: line.clone(),
-            name: copy::TRY_AGAIN.to_owned(),
+            name: copy::try_again_in(place, 0),
         },
-        _ => page_end(shown, shown.rows.len(), copy::load_more_name)?,
+        _ => page_end(shown, shown.rows.len(), place)?,
     };
     Some(ListEndView { list, end })
 }
@@ -101,8 +101,9 @@ pub(super) fn board_end(
 
 pub(super) fn candidates_end(picker: &AttachPicker, drawn: usize) -> Option<ListEndView> {
     let list = ListId::AddExisting;
+    let place = ListPlace::AddExisting;
     let end = match (&picker.types, &picker.list) {
-        (CandidateTypes::Failed, _) => page_failed(0),
+        (CandidateTypes::Failed, _) => page_failed(place, 0),
         (CandidateTypes::Asking | CandidateTypes::Known(_), None) => ListEnd::Loading,
         (_, Some(kept)) if kept.restart.is_some() && !picker.run.dimmed() => {
             if kept.shown.is_whole() {
@@ -110,10 +111,8 @@ pub(super) fn candidates_end(picker: &AttachPicker, drawn: usize) -> Option<List
             }
             busy(copy::cut_off_line(drawn))
         }
-        (_, Some(kept)) if kept.refresh_failed => page_failed(drawn),
-        (_, Some(kept)) => page_end(&kept.shown, drawn, |rows| {
-            copy::load_more_in(ListPlace::AddExisting, rows)
-        })?,
+        (_, Some(kept)) if kept.refresh_failed => page_failed(place, drawn),
+        (_, Some(kept)) => page_end(&kept.shown, drawn, place)?,
     };
     Some(ListEndView { list, end })
 }
@@ -189,7 +188,12 @@ mod tests {
         let row = to_do_rows(0, 1).remove(0);
         kept.append_local(&row, None);
 
-        let end = end_view(ListId::Epics(ListKind::Done), &kept).map(|view| view.end);
+        let end = end_view(
+            ListId::Epics(ListKind::Done),
+            ListPlace::Epics(ListKind::Done),
+            &kept,
+        )
+        .map(|view| view.end);
 
         assert_eq!(end, Some(ListEnd::Loading));
     }
@@ -199,7 +203,12 @@ mod tests {
         let (mut kept, _) = KeptList::started(query(), 1);
         kept.page(1, None, Ok((to_do_rows(0, 100), Some("t".to_owned()))));
 
-        let end = end_view(ListId::Epics(ListKind::Done), &kept).map(|view| view.end);
+        let end = end_view(
+            ListId::Epics(ListKind::Done),
+            ListPlace::Epics(ListKind::Done),
+            &kept,
+        )
+        .map(|view| view.end);
 
         assert!(matches!(end, Some(ListEnd::More { busy: true, .. })));
     }

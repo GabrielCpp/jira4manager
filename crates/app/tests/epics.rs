@@ -3,7 +3,8 @@
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_app::views::child_row::HEADING_ID;
-use j4m_core::copy;
+use j4m_core::copy::{self, ListPlace};
+use j4m_core::snapshot::ListKind;
 use jira_api::JiraError;
 use jira_api::local_jira::{Call, FakeJira};
 use jira_api::scenario;
@@ -11,8 +12,8 @@ use jira_api::world::MANAGER_ID;
 use support::{Setup, Ui, assert_named, none, some};
 
 use support::epics::{
-    OPEN, case_world, child_keys, children_end, children_shown, end_text, epics_end, focus_is,
-    label, row, scroll_epics_to_end,
+    CHILDREN, OPEN, case_world, child_keys, children_end, children_shown, end_text, epics_end,
+    focus_is, label, row, scroll_epics_to_end,
 };
 
 mod support;
@@ -313,7 +314,10 @@ fn a_failed_first_children_page_says_so_and_try_again_loads_the_rows(cx: &mut Te
     let end = ui.node("epic-children-end");
     assert_eq!(end.role, Role::Alert);
     assert_eq!(end.label, copy::page_failed_line(0));
-    assert_eq!(ui.label("epic-children-more"), copy::TRY_AGAIN);
+    assert_eq!(
+        ui.label("epic-children-more"),
+        copy::try_again_in(ListPlace::Children, 0)
+    );
     none(child_keys(&mut ui));
     assert_named(&mut ui);
 
@@ -403,7 +407,10 @@ fn a_failed_done_page_ends_the_done_list_below_the_open_epics_and_try_again_load
     let end = ui.node("epics-done-end");
     assert_eq!(end.role, Role::Alert);
     assert_eq!(end.label, copy::page_failed_line(0));
-    assert_eq!(ui.label("epics-done-more"), copy::TRY_AGAIN);
+    assert_eq!(
+        ui.label("epics-done-more"),
+        copy::try_again_in(ListPlace::Epics(ListKind::Done), 0)
+    );
     assert!(ui.node("epics-show-done").selected);
     assert_eq!(ui.epic_rows().len(), 5);
     assert_eq!(epics_end(&mut ui, OPEN), None);
@@ -451,7 +458,7 @@ fn a_failed_first_epics_page_says_zero_shown_and_try_again_loads_the_list(cx: &m
     let (fake, _) = case_world();
     fake.refuse_next(Call::SearchEpicRows, 503);
     let mut ui = Ui::signed_in_to_epics(cx, &fake);
-    assert_eq!(epics_end(&mut ui, OPEN), Some(end_text(0, false)),);
+    assert_eq!(epics_end(&mut ui, OPEN), Some(end_text(OPEN, 0, false)),);
     assert_eq!(ui.label("epics-count"), copy::NO_COUNT);
     none(ui.epic_rows());
     assert_named(&mut ui);
@@ -1174,7 +1181,7 @@ fn more_than_a_thousand_epics_end_the_list_with_load_more_and_a_plus(cx: &mut Te
     scroll_epics_to_end(&mut ui);
 
     assert_eq!(ui.label("epics-count"), "1,000+ epics");
-    assert_eq!(epics_end(&mut ui, OPEN), Some(end_text(1000, true)));
+    assert_eq!(epics_end(&mut ui, OPEN), Some(end_text(OPEN, 1000, true)));
     none(ui.find("epics-cap-notice"));
 }
 
@@ -1195,7 +1202,7 @@ fn an_epic_past_a_thousand_children_reads_a_plus_on_its_row_and_pane(cx: &mut Te
     ui.await_has("epic-children-end");
 
     assert_eq!(children_shown(&ui), 1000);
-    assert_eq!(children_end(&mut ui), Some(end_text(1000, true)));
+    assert_eq!(children_end(&mut ui), Some(end_text(CHILDREN, 1000, true)));
     assert_eq!(label(&mut ui), "412 of 1,000+ done");
     assert_eq!(
         ui.label("epic-children-progress"),

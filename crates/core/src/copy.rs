@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use jira_api::{FieldError, JiraError};
 
-use crate::snapshot::KeyHint;
+use crate::snapshot::{KeyHint, ListKind};
 use crate::state::detail_pane::PARENT_ID;
 use crate::state::groups::Category;
 use crate::state::kept_list::Extent;
@@ -703,17 +703,15 @@ pub fn page_failed_line(rows: usize) -> String {
     format!("{} shown. A page did not load.", grouped(rows))
 }
 
-#[must_use]
-pub fn load_more_name(rows: usize) -> String {
-    format!("{LOAD_MORE}: {} shown, Jira has more", grouped(rows))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListPlace<'a> {
     Sprint(&'a str),
     Backlog,
     Board,
     AddExisting,
+    Issues(ListKind),
+    Epics(ListKind),
+    Children,
 }
 
 impl ListPlace<'_> {
@@ -723,6 +721,11 @@ impl ListPlace<'_> {
             Self::Backlog => "in the Backlog".to_owned(),
             Self::Board => "on the board".to_owned(),
             Self::AddExisting => "in Add existing".to_owned(),
+            Self::Issues(ListKind::Open) => "in the open issues".to_owned(),
+            Self::Issues(ListKind::Done) => "in the done issues".to_owned(),
+            Self::Epics(ListKind::Open) => "in the open epics".to_owned(),
+            Self::Epics(ListKind::Done) => "in the done epics".to_owned(),
+            Self::Children => "in the child issues".to_owned(),
         }
     }
 }
@@ -1764,10 +1767,6 @@ mod tests {
             super::page_failed_line(1100),
             "1,100 shown. A page did not load."
         );
-        assert_eq!(
-            super::load_more_name(1000),
-            "Load more: 1,000 shown, Jira has more"
-        );
         assert_eq!(super::type_button(&[]), "Type");
         assert_eq!(super::type_button(&["Bug", "Task"]), "Type: Bug, Task");
     }
@@ -1876,7 +1875,8 @@ mod tests {
 
     #[test]
     fn a_list_button_names_its_place_and_its_count() {
-        use super::ListPlace::{Backlog, Board, Sprint};
+        use super::ListPlace::{Backlog, Board, Epics, Sprint};
+        use crate::snapshot::ListKind::{Done, Open};
         assert_eq!(
             super::load_more_in(Sprint("Sprint 14"), 1_000),
             "Load more in Sprint 14: 1,000 shown, Jira has more"
@@ -1888,6 +1888,14 @@ mod tests {
         assert_eq!(
             super::load_more_in(Board, 1_000),
             "Load more on the board: 1,000 shown, Jira has more"
+        );
+        assert_eq!(
+            super::load_more_in(Epics(Open), 1_000),
+            "Load more in the open epics: 1,000 shown, Jira has more"
+        );
+        assert_eq!(
+            super::load_more_in(Epics(Done), 1_000),
+            "Load more in the done epics: 1,000 shown, Jira has more"
         );
     }
 

@@ -1,10 +1,11 @@
+use j4m_core::Intent;
+use j4m_core::copy::{self, ListPlace};
 use j4m_core::snapshot::{
     Added, ChildRowView, ChildrenView, EpicGroupView, EpicParts, EpicRowView, EpicsContent,
     EpicsView, Indicator, ListEnd, ListEndView, ListId, ListKind, MainView, PaneBody, PaneView,
     ProgressView, ViewKind,
 };
 use j4m_core::test_support::{CoreHarness, epics_listed, epics_open, project_open};
-use j4m_core::{Intent, copy};
 use jira_api::local_jira::{Call, FakeJira};
 
 use super::{main_view, requests_to, row_view, select_project};
@@ -215,10 +216,18 @@ pub fn press_end(harness: &CoreHarness, list: ListId) {
     harness.send(Intent::LoadMore { list });
 }
 
-pub fn more(shown: usize) -> ListEnd {
+fn place(list: ListId) -> ListPlace<'static> {
+    match list {
+        ListId::Epics(kind) => ListPlace::Epics(kind),
+        ListId::Children => ListPlace::Children,
+        other => panic!("{other:?} is not an epics list"),
+    }
+}
+
+pub fn more(list: ListId, shown: usize) -> ListEnd {
     ListEnd::More {
         line: copy::cut_off_line(shown),
-        name: copy::load_more_name(shown),
+        name: copy::load_more_in(place(list), shown),
         busy: false,
     }
 }
@@ -231,10 +240,10 @@ pub fn busy(shown: usize) -> ListEnd {
     }
 }
 
-pub fn page_failed(shown: usize) -> ListEnd {
+pub fn page_failed(list: ListId, shown: usize) -> ListEnd {
     ListEnd::PageFailed {
         line: copy::page_failed_line(shown),
-        name: copy::TRY_AGAIN.to_owned(),
+        name: copy::try_again_in(place(list), shown),
     }
 }
 

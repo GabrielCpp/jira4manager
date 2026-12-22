@@ -1,6 +1,6 @@
 use super::{ends, keys, kind, land_page, model, opened, row, send, toolbar};
 use crate::app_model::{Cmd, Msg, Opened};
-use crate::copy;
+use crate::copy::{self, ListPlace};
 use crate::snapshot::{Intent, ListEnd, ListId};
 use crate::state::groups::ListKind;
 
@@ -64,7 +64,7 @@ fn a_cut_off_list_reads_its_end_and_the_press_asks_from_the_kept_token() {
         end.end,
         ListEnd::More {
             line: copy::cut_off_line(20),
-            name: copy::load_more_name(20),
+            name: copy::load_more_in(ListPlace::Issues(ListKind::Open), 20),
             busy: false,
         }
     );

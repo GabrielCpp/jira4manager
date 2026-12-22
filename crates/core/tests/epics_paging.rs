@@ -65,8 +65,8 @@ fn open_and_done_epics_each_end_at_their_own_first_thousand() {
     toggle_done(&harness);
     await_listed(&harness, 2000);
 
-    assert_eq!(epics_end(&harness, OPEN), Some(more(1000)));
-    assert_eq!(epics_end(&harness, DONE), Some(more(1000)));
+    assert_eq!(epics_end(&harness, OPEN), Some(more(OPEN, 1000)));
+    assert_eq!(epics_end(&harness, DONE), Some(more(DONE, 1000)));
     assert_eq!(count_text(&harness).as_deref(), Some("2,000+ epics"));
     assert!(
         group_counts(&harness)
@@ -88,11 +88,11 @@ fn pressing_load_more_shows_loading_and_adds_the_next_thousand_to_its_own_list()
     press_end(&harness, OPEN);
 
     assert_eq!(epics_end(&harness, OPEN), Some(support::epics::busy(1000)));
-    assert_eq!(epics_end(&harness, DONE), Some(more(1000)));
+    assert_eq!(epics_end(&harness, DONE), Some(more(DONE, 1000)));
     held.release();
     await_listed(&harness, 3000);
-    assert_eq!(epics_end(&harness, OPEN), Some(more(2000)));
-    assert_eq!(epics_end(&harness, DONE), Some(more(1000)));
+    assert_eq!(epics_end(&harness, OPEN), Some(more(OPEN, 2000)));
+    assert_eq!(epics_end(&harness, DONE), Some(more(DONE, 1000)));
 }
 
 #[test]
@@ -158,7 +158,7 @@ fn a_refresh_brings_back_the_end_of_a_list_pressed_to_its_last_page() {
     harness.settle();
 
     await_listed(&harness, 1000);
-    assert_eq!(epics_end(&harness, OPEN), Some(more(1000)));
+    assert_eq!(epics_end(&harness, OPEN), Some(more(OPEN, 1000)));
     assert_eq!(count_text(&harness).as_deref(), Some("1,000+ epics"));
 }
 
@@ -202,14 +202,14 @@ fn a_failed_first_page_reads_zero_shown_with_try_again_and_no_count() {
     let harness = epics_open(&fake, "CASE");
     harness.settle();
 
-    assert_eq!(epics_end(&harness, OPEN), Some(page_failed(0)));
+    assert_eq!(epics_end(&harness, OPEN), Some(page_failed(OPEN, 0)));
     assert_eq!(count_text(&harness).as_deref(), Some(copy::NO_COUNT));
     assert_eq!(epic_keys(&harness), Vec::<String>::new());
 
     press_end(&harness, OPEN);
     await_listed(&harness, 1000);
 
-    assert_eq!(epics_end(&harness, OPEN), Some(more(1000)));
+    assert_eq!(epics_end(&harness, OPEN), Some(more(OPEN, 1000)));
 }
 
 #[test]
@@ -219,13 +219,13 @@ fn a_later_failed_page_keeps_the_rows_and_the_plus_and_try_again_loads_the_rest(
     fake.refuse_next(Call::SearchEpicRows, 500);
 
     press_end(&harness, OPEN);
-    harness.settle_until(|_| epics_end(&harness, OPEN) == Some(page_failed(1000)));
+    harness.settle_until(|_| epics_end(&harness, OPEN) == Some(page_failed(OPEN, 1000)));
 
     assert_eq!(epic_keys(&harness).len(), 1000);
     assert_eq!(count_text(&harness).as_deref(), Some("1,000+ epics"));
     press_end(&harness, OPEN);
     await_listed(&harness, 2000);
-    assert_eq!(epics_end(&harness, OPEN), Some(more(2000)));
+    assert_eq!(epics_end(&harness, OPEN), Some(more(OPEN, 2000)));
 }
 
 #[test]
@@ -235,9 +235,9 @@ fn a_failed_done_page_leaves_the_open_list_as_it_was() {
     fake.refuse_next(Call::SearchDoneEpics, 500);
 
     toggle_done(&harness);
-    await_epics_end(&harness, DONE, &page_failed(0));
+    await_epics_end(&harness, DONE, &page_failed(DONE, 0));
 
-    assert_eq!(epics_end(&harness, OPEN), Some(more(1000)));
+    assert_eq!(epics_end(&harness, OPEN), Some(more(OPEN, 1000)));
     assert_eq!(epic_keys(&harness).len(), 1000);
 }
 
@@ -258,7 +258,7 @@ fn an_open_epic_over_a_thousand_children_ends_the_same_way_and_counts_a_thousand
     assert_eq!(epic_row(&harness, &key).progress, cut_counted(412, 0, 1000));
 
     choose_epic(&harness, &key);
-    await_children_end(&harness, Some(&more(1000)));
+    await_children_end(&harness, Some(&more(ListId::Children, 1000)));
 
     assert_eq!(child_rows(&harness).len(), 1000);
     assert_eq!(label(&harness), copy::children_label(412, 1000, true));
@@ -270,7 +270,7 @@ fn the_last_children_press_gives_the_exact_label_and_lends_it_to_the_epics_row()
     let (_fake, harness) = with_intake(1300, 412, 538);
     let key = intake_key(&harness);
     choose_epic(&harness, &key);
-    await_children_end(&harness, Some(&more(1000)));
+    await_children_end(&harness, Some(&more(ListId::Children, 1000)));
     let before: Vec<String> = child_rows(&harness)
         .into_iter()
         .map(|row| row.key)
@@ -293,13 +293,13 @@ fn a_refresh_returns_the_plus_to_a_count_that_had_become_exact() {
     let (_fake, harness) = with_intake(1300, 412, 538);
     let key = intake_key(&harness);
     choose_epic(&harness, &key);
-    await_children_end(&harness, Some(&more(1000)));
+    await_children_end(&harness, Some(&more(ListId::Children, 1000)));
     press_end(&harness, ListId::Children);
     await_children_end(&harness, None);
 
     refresh(&harness);
     harness.settle();
-    await_children_end(&harness, Some(&more(1000)));
+    await_children_end(&harness, Some(&more(ListId::Children, 1000)));
 
     assert_eq!(progress(&harness, &key), cut_counted(412, 0, 1000));
     assert_eq!(label(&harness), "412 of 1,000+ done");
@@ -329,7 +329,7 @@ fn the_children_first_load_reads_loading_with_a_loading_label() {
     assert_eq!(children(&harness), ChildrenView::Loading);
     assert_eq!(label(&harness), copy::PROGRESS_LOADING);
     held.release();
-    await_children_end(&harness, Some(&more(1000)));
+    await_children_end(&harness, Some(&more(ListId::Children, 1000)));
 }
 
 #[test]
@@ -337,17 +337,17 @@ fn a_later_failed_children_page_keeps_the_rows_and_the_plus() {
     let (fake, harness) = with_intake(2300, 412, 538);
     let key = intake_key(&harness);
     choose_epic(&harness, &key);
-    await_children_end(&harness, Some(&more(1000)));
+    await_children_end(&harness, Some(&more(ListId::Children, 1000)));
     fake.refuse_next(Call::SearchChildren, 500);
 
     press_end(&harness, ListId::Children);
-    harness.settle_until(|_| children_end(&harness) == Some(page_failed(1000)));
+    harness.settle_until(|_| children_end(&harness) == Some(page_failed(ListId::Children, 1000)));
 
     assert_eq!(child_rows(&harness).len(), 1000);
     assert_eq!(label(&harness), "412 of 1,000+ done");
     press_end(&harness, ListId::Children);
     harness.settle_until(|_| child_rows(&harness).len() == 2000);
-    assert_eq!(children_end(&harness), Some(more(2000)));
+    assert_eq!(children_end(&harness), Some(more(ListId::Children, 2000)));
 }
 
 #[test]
@@ -373,7 +373,7 @@ fn leaving_the_epics_view_stops_nothing_that_came_back_and_returning_shows_the_r
     harness.settle();
 
     assert_eq!(epic_keys(&harness).len(), 1000);
-    assert_eq!(epics_end(&harness, OPEN), Some(more(1000)));
+    assert_eq!(epics_end(&harness, OPEN), Some(more(OPEN, 1000)));
 }
 
 #[test]
