@@ -1193,16 +1193,26 @@ pub fn region(id: &str, label: &str, role: Role) -> Stateful<Div> {
 
 #[must_use]
 pub fn region_of(base: Div, id: &str, label: &str, role: Role) -> Stateful<Div> {
-    a11y::register(Node::new(id, role, label));
+    let live = (role == Role::Alert).then_some(Live::Assertive);
+    a11y::register(Node {
+        live,
+        ..Node::new(id, role, label)
+    });
     let selector = id.to_owned();
-    base.id(SharedString::from(id.to_owned()))
+    let element = base
+        .id(SharedString::from(id.to_owned()))
         .debug_selector(move || selector)
         .accessibility_id(SharedString::from(id.to_owned()))
         .role(role)
         .aria_label(SharedString::from(label.to_owned()))
         .when(role == Role::Label, |element| {
             element.aria_value(SharedString::from(label.to_owned()))
-        })
+        });
+    if live.is_some() {
+        claim_states(element, id)
+    } else {
+        element
+    }
 }
 
 #[must_use]
@@ -1233,6 +1243,13 @@ pub fn live_note(id: &str, role: Role, text: &str) -> Stateful<Div> {
     };
     a11y::update(id, |node| node.live = Some(live));
     claim_states(element, id)
+}
+
+#[must_use]
+pub fn silent_note(id: &str, role: Role, text: &str) -> Stateful<Div> {
+    let element = note(id, role, text);
+    a11y::update(id, |node| node.live = None);
+    element
 }
 
 #[must_use]

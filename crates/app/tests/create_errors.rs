@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use accesskit::Live;
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
@@ -49,6 +50,7 @@ fn create_with_severity_empty_sends_nothing_names_it_and_focuses_it(cx: &mut Tes
     assert_eq!(creates(&ui), 0);
     let mark = ui.node(&mark_id(&severity));
     assert_eq!(mark.role, Role::Alert);
+    assert_eq!(mark.live, Some(Live::Assertive));
     assert_eq!(mark.label, SEVERITY_LINE);
     assert_eq!(ui.node("create-error").label, SEVERITY_LINE);
     assert_eq!(

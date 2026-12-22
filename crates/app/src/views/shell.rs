@@ -65,7 +65,7 @@ use crate::views::{
     sidebar,
 };
 use crate::widget::{
-    button, danger_text, live_note, note, popover_list_height, region, success_text,
+    button, danger_text, live_note, note, popover_list_height, region, silent_note, success_text,
 };
 use crate::{a11y, strings, theme};
 
@@ -2029,7 +2029,7 @@ impl Shell {
                     MessageKind::Confirmation => success_text(cx),
                     MessageKind::Failure => danger_text(cx),
                 };
-                let text = note("message", role, &message.text)
+                let text = live_note("message", role, &message.text)
                     .min_w_0()
                     .text_color(color);
                 let mut line = toast(cx).child(text);
@@ -3456,7 +3456,7 @@ fn delete_banner(text: &str, live: bool, cx: &gpui::App) -> impl IntoElement {
     let banner = if live {
         live_note(COPY_DELETE_BANNER_ID, Role::Alert, text)
     } else {
-        note(COPY_DELETE_BANNER_ID, Role::Alert, text)
+        silent_note(COPY_DELETE_BANNER_ID, Role::Alert, text)
     };
     banner
         .w_full()
