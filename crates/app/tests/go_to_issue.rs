@@ -3,7 +3,6 @@
 use std::time::{Duration, Instant};
 
 use gpui::{Role, TestAppContext};
-use j4m_core::test_support::{MachineTime, budget_guard};
 use j4m_core::{PAUSE, copy};
 use jira_api::LOOKUP_FIELDS;
 use jira_api::local_jira::{Call, FakeJira};
@@ -284,13 +283,11 @@ fn the_same_key_typed_again_is_one_read_and_a_new_opening_asks_again(cx: &mut Te
 }
 
 #[gpui::test]
-fn a_five_second_lookup_leaves_the_window_handling_typing_moving_and_escape(
+fn a_lookup_with_no_answer_leaves_the_window_handling_typing_moving_and_escape(
     cx: &mut TestAppContext,
 ) {
-    let _budget = budget_guard();
     let (fake, mut ui, key) = arrived_later(cx);
-    fake.delay_on(Call::ReadRow, Some(&key), Duration::from_secs(5));
-    let started = MachineTime::now();
+    let held = fake.hold_on(Call::ReadRow, &key);
     ui.press(OPEN);
     ui.cx.simulate_input(&key);
     await_unsettled(&mut ui, LOOKUP);
@@ -301,11 +298,7 @@ fn a_five_second_lookup_leaves_the_window_handling_typing_moving_and_escape(
     unsettled(&mut ui);
     ui.cx.simulate_keystrokes("escape");
     await_gone(&mut ui, DIALOG);
-    assert!(
-        started.elapsed() < Duration::from_secs(4),
-        "{:?}",
-        started.elapsed()
-    );
+    held.release();
 }
 
 #[gpui::test]
