@@ -13,7 +13,7 @@ use j4m_core::test_support::{
     CoreHarness, await_sent, board_card, board_content, board_failure, board_line, board_loaded,
     board_open, board_ready, board_sync, board_view, card_keys, choose_board, column_counts,
     column_keys, drawn_columns, edit_issue_record, empty_line, no_match_line, open_board_card,
-    retry_board, sent_calls, show_board, show_tab, tab_strip,
+    requests_of, retry_board, sent_calls, show_board, show_tab, tab_strip,
 };
 use jira_api::local_jira::{BoardDef, Call, FakeJira, FakeSection, Held};
 use jira_api::{JiraError, scenario};
@@ -895,11 +895,18 @@ fn a_refresh_that_finds_another_active_sprint_keeps_the_old_cards_until_its_firs
     assert!(kept.1.as_deref().unwrap().contains("Sprint 14"));
     scenario::start_second_sprint(&fake);
     let page = fake.hold_section_page(FakeSection::Sprint(15), 1);
-    let sent = count(&harness, Call::SprintIssues);
+    let asked_of_next = || {
+        requests_of(&fake, Call::SprintIssues)
+            .iter()
+            .filter(|request| request.target == "15")
+            .count()
+    };
 
     harness.send(Intent::Refresh);
-    await_sent(&harness, Call::SprintIssues, sent + 2);
+    harness.settle_until(|_| asked_of_next() > 0);
+    harness.settle();
 
+    assert_eq!(asked_of_next(), 1);
     assert_eq!((drawn_columns(&harness), board_line(&harness)), kept);
     assert_eq!(board_sync(&harness), Some(Indicator::Refreshing));
     page.release();
