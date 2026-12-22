@@ -10,6 +10,21 @@ pub struct UndrawnNode {
     pub description: Option<String>,
 }
 
+impl UndrawnNode {
+    fn exposed(self) -> accesskit::Node {
+        let mut node = accesskit::Node::new(self.role);
+        node.set_author_id(self.id);
+        if self.role == Role::Label {
+            node.set_value(self.label.clone());
+        }
+        node.set_label(self.label);
+        if let Some(description) = self.description {
+            node.set_description(description);
+        }
+        node
+    }
+}
+
 #[must_use]
 pub fn split(
     nodes: &[Option<UndrawnNode>],
@@ -46,13 +61,7 @@ pub fn expose(nodes: &[Option<UndrawnNode>], tree: &mut gpui::A11ySubtreeBuilder
             .into_iter()
             .filter_map(|held| {
                 let id = tree.synthetic_node_id(&held.id);
-                let mut node = accesskit::Node::new(held.role);
-                node.set_author_id(held.id);
-                node.set_label(held.label);
-                if let Some(description) = held.description {
-                    node.set_description(description);
-                }
-                tree.push_child(id, node).then_some(id)
+                tree.push_child(id, held.exposed()).then_some(id)
             })
             .collect::<Vec<_>>()
     };
@@ -60,4 +69,35 @@ pub fn expose(nodes: &[Option<UndrawnNode>], tree: &mut gpui::A11ySubtreeBuilder
     let after = pushed(below, tree);
     let order: Vec<_> = before.into_iter().chain(real).chain(after).collect();
     tree.parent_node().set_children(order);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn exposed(role: Role) -> accesskit::Node {
+        UndrawnNode {
+            role,
+            id: "group-done".to_owned(),
+            label: "Done, 100+ epics, expanded".to_owned(),
+            description: None,
+        }
+        .exposed()
+    }
+
+    #[test]
+    fn a_heading_out_of_view_is_a_text_a_screen_reader_reads_by_its_value() {
+        assert_eq!(
+            exposed(Role::Label).value(),
+            Some("Done, 100+ epics, expanded")
+        );
+    }
+
+    #[test]
+    fn a_row_out_of_view_is_read_by_its_label_and_has_no_value() {
+        let row = exposed(Role::ListItem);
+
+        assert_eq!(row.label(), Some("Done, 100+ epics, expanded"));
+        assert_eq!(row.value(), None);
+    }
 }
