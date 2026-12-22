@@ -54,7 +54,7 @@ pub fn render_as(
     }
     let message = note(
         &format!("{prefix}-text-{}", line.announcement),
-        Role::Label,
+        Role::Status,
         &line.message,
     )
     .flex_1()

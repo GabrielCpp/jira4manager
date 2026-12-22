@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use accesskit::Live;
 use gpui::{Role, TestAppContext};
 use j4m_core::{PAUSE, copy};
 use jira_api::local_jira::Call;
@@ -85,6 +86,7 @@ fn clear_filters_on_the_no_match_line_empties_the_box_and_focuses_it(cx: &mut Te
     ui.settle();
 
     assert_eq!(ui.node("issues-empty").label, copy::NO_MATCH);
+    assert_eq!(ui.node("issues-empty").live, Some(Live::Polite));
     none(ui.rows());
     ui.click("issues-clear-filters");
     ui.advance(PAUSE);

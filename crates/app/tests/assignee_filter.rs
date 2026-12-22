@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use accesskit::Live;
 use gpui::{Role, TestAppContext};
 use j4m_core::{PAUSE, copy};
 use jira_api::local_jira::{Call, FakeJira};
@@ -179,6 +180,9 @@ fn a_failed_page_closes_the_list_raises_the_line_and_focuses_the_button(cx: &mut
     assert_eq!(line.role, Role::Status);
     assert_eq!(line.label, "Jira did not answer in time.");
     assert!(!ui.node("issues-refused-retry").disabled);
+    let told = ui.node("issues-refused-text-1");
+    assert_eq!(told.live, Some(Live::Polite));
+    assert_eq!(line.live, None);
 }
 
 #[gpui::test]

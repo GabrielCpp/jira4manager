@@ -37,7 +37,7 @@ pub fn assert_region(ui: &mut Ui<'_>, id: &str, role: Role, label: &str) {
 
 pub fn assert_refused_line_under_the_filter_bar(ui: &mut Ui<'_>, text_id: &str, message: &str) {
     assert_region(ui, "issues-refused", Role::Status, message);
-    assert_region(ui, text_id, Role::Label, message);
+    assert_region(ui, text_id, Role::Status, message);
     assert_region(ui, "issues-refused-retry", Role::Button, strings::TRY_AGAIN);
     assert!(!ui.node("issues-refused-retry").disabled);
     assert_eq!(ui.focused_id().as_deref(), Some(TYPE));

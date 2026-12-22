@@ -9,7 +9,7 @@ use gpui_component::{ActiveTheme as _, Sizable as _, Size, h_flex, v_flex};
 use j4m_core::{CoreHandle, Intent};
 
 use crate::views::send;
-use crate::widget::{Btn, button, focus_ring, note, region, ring_color};
+use crate::widget::{Btn, button, focus_ring, note, region, ring_color, spoken};
 use crate::{a11y, strings};
 
 pub const AREA_PADDING: f32 = 12.;
@@ -155,7 +155,7 @@ pub fn banner_with(
 }
 
 pub fn centered(id: &str, heading: &str) -> Stateful<Div> {
-    region(id, heading, Role::Status)
+    spoken(region(id, heading, Role::Status), id)
         .flex()
         .flex_col()
         .items_center()

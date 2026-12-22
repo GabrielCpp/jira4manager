@@ -120,7 +120,7 @@ fn enter_on_try_again_keeps_the_disabled_button_focused_and_a_second_press_sends
 
     assert!(!ui.has(&text(1)));
     assert_region(&mut ui, LINE, Role::Status, INVALID);
-    assert_region(&mut ui, &text(2), Role::Label, INVALID);
+    assert_region(&mut ui, &text(2), Role::Status, INVALID);
     assert!(!ui.node(RETRY).disabled);
     assert_eq!(ui.focused_id().as_deref(), Some(RETRY));
 }

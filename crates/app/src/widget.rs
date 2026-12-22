@@ -1234,6 +1234,11 @@ pub fn note(id: &str, role: Role, text: &str) -> Stateful<Div> {
     if role != Role::Status {
         return element;
     }
+    spoken(element, id)
+}
+
+#[must_use]
+pub fn spoken(element: Stateful<Div>, id: &str) -> Stateful<Div> {
     a11y::update(id, |node| node.live = Some(Live::Polite));
     claim_states(element, id)
 }
