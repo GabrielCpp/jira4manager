@@ -7,8 +7,8 @@ use j4m_app::a11y::Node;
 use j4m_app::views::issue_groups::category_dot;
 use j4m_core::snapshot::{Category, Pill};
 use j4m_core::{PAUSE, copy};
-use jira_api::local_jira::Call;
-use jira_api::scenario::filter_world;
+use jira_api::local_jira::{Call, FakeJira};
+use jira_api::scenario::{self, filter_world};
 use support::board::signed_in_to_board;
 use support::board_filters::{pill_label, tick as tick_on_board, value_id as board_value_id};
 use support::people::{opened, searches};
@@ -800,4 +800,32 @@ fn the_palette_offers_clear_filters_for_a_ticked_status_alone_and_stays_shut_ove
     ui.press("enter");
     none(ui.find("command-palette"));
     assert_eq!(ui.label("issues-status"), "Status");
+}
+
+#[gpui::test]
+fn clearing_the_priorities_brings_the_whole_list_back_at_its_first_heading(
+    cx: &mut TestAppContext,
+) {
+    let fake = FakeJira::mockup_world();
+    for setting in [
+        "large-project=CASE:2300:4400",
+        "assignable-people=CASE:120:40",
+        "picker-values=CASE",
+    ] {
+        scenario::apply(&fake, setting).unwrap();
+    }
+    let mut ui = Ui::signed_in_with(cx, &fake);
+    ui.advance(PAUSE);
+    let first = ui.top_entry();
+    assert!(first.is_some());
+    tick(&mut ui, "priority", "Trivial");
+    ui.advance(PAUSE);
+    tick(&mut ui, "priority", "Lowest");
+    ui.advance(PAUSE);
+    assert_eq!(ui.label("issues-priority-footer"), "2 selected");
+
+    ui.click("issues-priority-footer-clear");
+    ui.advance(PAUSE);
+
+    assert_eq!(ui.top_entry(), first);
 }

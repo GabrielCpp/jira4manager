@@ -28,6 +28,11 @@ pub fn sync(rows: &ListState, count: usize, hint: Pixels) {
     }
 }
 
+#[must_use]
+pub fn scrolled(top: ListOffset) -> bool {
+    top.item_ix > 0 || top.offset_in_item > px(0.)
+}
+
 pub fn scroll_to_item(rows: &ListState, item_ix: usize) {
     rows.scroll_to(ListOffset {
         item_ix,
@@ -63,12 +68,11 @@ impl Items {
             return;
         }
         let top = self.rows.logical_scroll_top();
-        let scrolled = top.item_ix > 0 || top.offset_in_item > px(0.);
         let top_key = self
             .holders
             .get(top.item_ix)
             .and_then(Option::as_ref)
-            .filter(|_| scrolled)
+            .filter(|_| scrolled(top))
             .map(|held| held.key.clone());
         let mut kept: HashMap<String, FocusHandle> = self
             .holders

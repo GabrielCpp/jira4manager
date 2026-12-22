@@ -1917,6 +1917,7 @@ impl Shell {
         let top = self.rows.logical_scroll_top();
         windowed::sync(&self.rows, count, issue_list::ROW_HINT);
         let moved = before
+            .filter(|_| windowed::scrolled(top))
             .and_then(|before| issue_list::entry_id(before, top.item_ix))
             .zip(issues)
             .and_then(|(id, issues)| issue_list::index_of(issues, &id));
@@ -1933,6 +1934,7 @@ impl Shell {
             let top = self.epics.rows.logical_scroll_top();
             windowed::sync(&self.epics.rows, count, issue_list::ROW_HINT);
             let moved = before_epics
+                .filter(|_| windowed::scrolled(top))
                 .and_then(|before| epic_list::entry_id(before, top.item_ix))
                 .and_then(|id| epic_list::index_of(epics, &id));
             if let Some(item_ix) = moved.filter(|at| *at != top.item_ix) {
