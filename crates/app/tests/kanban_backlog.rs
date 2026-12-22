@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use accesskit::Live;
 use gpui::{Role, TestAppContext, px};
 use j4m_app::a11y::Node;
 use j4m_core::copy;
@@ -283,6 +284,7 @@ fn an_empty_backlog_explains_itself(cx: &mut TestAppContext) {
         Role::Status,
         "The backlog is empty. Every open issue is on the board.",
     );
+    assert_eq!(ui.node("backlog-empty").live, Some(Live::Polite));
     for absent in [
         "backlog-sections",
         "backlog-kanban-line",

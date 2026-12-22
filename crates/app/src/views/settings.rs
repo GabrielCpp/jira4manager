@@ -13,7 +13,7 @@ use crate::a11y;
 use crate::folder_picker::FolderPicker;
 use crate::views::detail_pane::PaneFit;
 use crate::views::send;
-use crate::widget::{button, live_note, note, region, switch_row};
+use crate::widget::{button, note, region, switch_row};
 use crate::{strings, widget};
 
 pub const PANE_ID: &str = "settings-pane";
@@ -141,7 +141,7 @@ pub fn render(
 }
 
 fn alert(id: &'static str, text: &str, cx: &App) -> impl IntoElement {
-    live_note(id, Role::Alert, text)
+    note(id, Role::Alert, text)
         .text_sm()
         .text_color(cx.theme().danger)
 }
@@ -158,7 +158,7 @@ fn lines(on: bool, cx: &App) -> Vec<AnyElement> {
     shown
         .iter()
         .map(|(id, role, text)| {
-            live_note(id, *role, text)
+            note(id, *role, text)
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
                 .into_any_element()

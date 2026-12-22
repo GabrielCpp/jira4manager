@@ -1230,18 +1230,11 @@ fn claim_states(element: Stateful<Div>, id: &str) -> Stateful<Div> {
 
 #[must_use]
 pub fn note(id: &str, role: Role, text: &str) -> Stateful<Div> {
-    region(id, text, role).child(SharedString::from(text.to_owned()))
-}
-
-#[must_use]
-pub fn live_note(id: &str, role: Role, text: &str) -> Stateful<Div> {
-    let element = note(id, role, text);
-    let live = match role {
-        Role::Alert => Live::Assertive,
-        Role::Status => Live::Polite,
-        _ => return element,
-    };
-    a11y::update(id, |node| node.live = Some(live));
+    let element = region(id, text, role).child(SharedString::from(text.to_owned()));
+    if role != Role::Status {
+        return element;
+    }
+    a11y::update(id, |node| node.live = Some(Live::Polite));
     claim_states(element, id)
 }
 

@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use accesskit::Live;
 use gpui::{Fill, Role, Styled as _, TestAppContext};
 use gpui_component::ActiveTheme as _;
 use j4m_app::a11y::Node;
@@ -228,6 +229,7 @@ fn the_epic_list_names_each_option_by_key_and_summary_with_done_tagged_and_no_co
     );
     let footer = ui.node("issues-epic-footer");
     assert_eq!(footer.role, Role::Status);
+    assert_eq!(footer.live, Some(Live::Polite));
     assert_eq!(footer.label, "Pick one or more");
     none(ui.find("issues-epic-footer-clear"));
     assert_eq!(ui.label("issues-epic-hint"), HINT);
