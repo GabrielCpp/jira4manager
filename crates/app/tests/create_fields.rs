@@ -577,6 +577,14 @@ fn sweep(ui: &mut Ui<'_>) -> Vec<(String, Role)> {
     seen
 }
 
+fn chosen_radios(ui: &mut Ui<'_>) -> Vec<(String, Option<bool>)> {
+    ui.nodes()
+        .into_iter()
+        .filter(|node| node.id.starts_with("create-field-") && node.role == Role::RadioButton)
+        .map(|node| (node.id, node.toggled))
+        .collect()
+}
+
 fn roles(seen: &[(String, Role)], suffix: &str) -> usize {
     seen.iter().filter(|(id, _)| id.contains(suffix)).count()
 }
@@ -626,6 +634,20 @@ fn every_control_and_option_has_a_role_a_label_and_a_unique_id_in_both_themes(
     for mode in THEMES {
         theme(&mut ui, mode);
         sweep(&mut ui);
+    }
+}
+
+#[gpui::test]
+fn a_screen_reader_hears_which_option_of_a_radio_field_is_chosen(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    ui.click("project-OPS");
+    open_as(&mut ui, "Story");
+    let radios = chosen_radios(&mut ui);
+    assert!(radios.len() >= 2);
+    let (picked, _) = radios.last().unwrap().clone();
+    ui.click(&picked);
+    for (id, toggled) in chosen_radios(&mut ui) {
+        assert_eq!(toggled, Some(id == picked), "{id}");
     }
 }
 

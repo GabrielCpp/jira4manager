@@ -328,6 +328,28 @@ fn every_control_has_a_role_a_label_and_a_unique_id_in_both_themes(cx: &mut Test
 }
 
 #[gpui::test]
+fn a_screen_reader_hears_which_type_is_chosen(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
+    ui.press("c");
+    ui.await_has("create-submit");
+    let types = |ui: &mut Ui| {
+        ui.nodes()
+            .into_iter()
+            .filter(|node| node.id.starts_with("create-type-"))
+            .collect::<Vec<_>>()
+    };
+    let task = types(&mut ui)
+        .into_iter()
+        .find(|node| node.label == "Task")
+        .unwrap()
+        .id;
+    ui.click(&task);
+    for node in types(&mut ui) {
+        assert_eq!(node.toggled, Some(node.id == task), "{}", node.label);
+    }
+}
+
+#[gpui::test]
 fn the_dialog_works_by_keyboard_alone(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in_with(cx, &FakeJira::mockup_world());
     ui.press("c");

@@ -117,6 +117,7 @@ fn choice_group(
             .role(role)
             .invalid(field.mark.is_some())
             .selected(option.chosen)
+            .toggled(option.chosen)
             .on_click(if role == Role::RadioButton {
                 send(
                     handle,
@@ -135,11 +136,7 @@ fn choice_group(
                 )
             });
         if role == Role::CheckBox {
-            choice = choice.toggled(option.chosen).text(&format!(
-                "{} {}",
-                tick_glyph(option.chosen),
-                option.label
-            ));
+            choice = choice.text(&format!("{} {}", tick_glyph(option.chosen), option.label));
         }
         group = group.child(div().max_w_full().min_w_0().child(choice));
     }

@@ -56,6 +56,7 @@ fn type_choice(view: &CreateView, handle: &Rc<CoreHandle>) -> gpui::AnyElement {
             button(&type_choice_id(&kind.id), &kind.name)
                 .role(Role::RadioButton)
                 .selected(kind.selected)
+                .toggled(kind.selected)
                 .disabled(view.busy())
                 .on_click(send(
                     handle,
