@@ -1521,6 +1521,36 @@ async fn the_lookup_delay_scenario_holds_the_lookup_of_its_issue_and_no_other() 
     assert!(started.elapsed() >= std::time::Duration::from_millis(300));
 }
 
+#[tokio::test]
+async fn a_card_delay_holds_the_move_or_the_read_of_its_issue_and_not_the_other_call() {
+    let held = std::time::Duration::from_millis(300);
+    let mut waited = Vec::new();
+    for setting in ["card-move-delay=CASE-1:300", "card-read-delay=CASE-1:300"] {
+        let (fake, app) = app();
+        scenario::apply(&fake, setting).unwrap();
+        let moves = "/rest/api/3/issue/CASE-1/transitions";
+        let (_, offered) = send(&app, "GET", moves, None).await;
+        let id = offered["transitions"][0]["id"].clone();
+
+        let started = std::time::Instant::now();
+        let write = json!({"transition": {"id": id}});
+        let (answered, _) = send(&app, "POST", moves, Some(write)).await;
+        let move_waited = started.elapsed() >= held;
+        let started = std::time::Instant::now();
+        let read = "/rest/api/3/issue/CASE-1?fields=status";
+        let (status, _) = send(&app, "GET", read, None).await;
+        waited.push((answered, move_waited, status, started.elapsed() >= held));
+    }
+
+    assert_eq!(
+        waited,
+        [
+            (StatusCode::NO_CONTENT, true, StatusCode::OK, false),
+            (StatusCode::NO_CONTENT, false, StatusCode::OK, true),
+        ]
+    );
+}
+
 #[test]
 fn the_lookup_delay_scenario_names_what_it_needs() {
     let fake = FakeJira::mockup_world();
@@ -1529,6 +1559,8 @@ fn the_lookup_delay_scenario_names_what_it_needs() {
         ("lookup-delay=CASE-1", "needs <issue>:<value>"),
         ("lookup-delay=CASE-1:soon", "needs a number"),
         ("lookup-delay=CASE-9999:10", "no issue CASE-9999"),
+        ("card-move-delay=CASE-9999:10", "no issue CASE-9999"),
+        ("card-read-delay=CASE-1:soon", "needs a number"),
     ] {
         let error = scenario::apply(&fake, spec).unwrap_err();
         assert!(error.contains(needle), "{spec}: {error}");

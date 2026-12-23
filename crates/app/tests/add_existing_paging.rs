@@ -2,7 +2,7 @@
 
 use gpui::{Role, TestAppContext};
 use j4m_core::copy::{self, ListPlace};
-use jira_api::local_jira::{Call, FakeGroup, ListFault};
+use jira_api::local_jira::{Call, FakeGroup, ListFault, PageAnswer};
 use jira_api::scenario;
 use jira_api::scenario::parent_of;
 use support::epics::{await_gone, child_keys, focus_is, row};
@@ -260,10 +260,11 @@ fn a_failed_first_page_says_so_and_try_again_reads_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_later_page_that_fails_keeps_the_rows_and_try_again_reads_the_rest(cx: &mut TestAppContext) {
     let (fake, mut ui) = open_large(cx, 2812);
-    fake.list_fault(ListFault::PageFails {
+    fake.list_fault(ListFault::PageAnswers {
         group: FakeGroup::Candidates,
         project: CASE.to_owned(),
         page: 22,
+        answer: PageAnswer::Failed,
     });
     open_read(&mut ui);
     ui.click(MORE);

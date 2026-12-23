@@ -41,6 +41,7 @@ const BAD_PAYLOAD: &str =
     "Invalid request payload. Refer to the REST API documentation and try again.";
 const DEFAULT_PAGE: usize = 50;
 const GROUP_PAGE_FAILED: &str = "The page could not be read.";
+const PAGE_WAIT_SECONDS: u64 = 2;
 const PEOPLE_TIMEOUT: &str = "Jira did not answer in time.";
 const PEOPLE_PAGE: usize = 50;
 pub const PHANTOM_ACCOUNT: &str = "phantom-account";
@@ -948,12 +949,28 @@ struct TextFault {
     answer: TextAnswer,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageAnswer {
+    Failed,
+    SignedOut,
+    Limited,
+    Empty,
+    Unreadable,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListFault {
-    PageFails {
+    PageAnswers {
         group: FakeGroup,
         project: String,
         page: u32,
+        answer: PageAnswer,
+    },
+    FirstDelayed {
+        group: FakeGroup,
+        project: String,
+        millis: u64,
+        spent: bool,
     },
     Limited {
         group: FakeGroup,
@@ -2667,7 +2684,9 @@ impl World {
         self.refuse_unknown(&query)?;
         self.meet_palette_fault(&query, max_results)?;
         self.meet_epic_read_fault(&query, next_page_token)?;
-        self.meet_group_search(&query, next_page_token)?;
+        if let Some(answer) = self.meet_group_search(text, &query, next_page_token)? {
+            return Ok(answer);
+        }
         if let Some(section) = self.fallback_section(&query) {
             self.meet_section_fault(section, next_page_token)?;
             self.meet_text_fault(Some(section), None, &query)?;
@@ -2980,7 +2999,22 @@ impl World {
     }
 
     #[must_use]
-    pub fn group_delay(&self, searched: &GroupSearch) -> Option<u64> {
+    pub fn group_delay(&mut self, searched: &GroupSearch) -> Option<u64> {
+        for fault in &mut self.list_faults {
+            if let ListFault::FirstDelayed {
+                group,
+                project,
+                millis,
+                spent,
+            } = fault
+                && !*spent
+                && !searched.token
+                && searched.of(*group, project)
+            {
+                *spent = true;
+                return Some(*millis);
+            }
+        }
         if !searched.token && !searched.text && !searched.picks {
             return None;
         }
@@ -3075,9 +3109,14 @@ impl World {
                 .any(|f| f.field == Field::Parent)
     }
 
-    fn meet_group_search(&mut self, query: &Query, token: Option<&str>) -> Result<(), Refusal> {
+    fn meet_group_search(
+        &mut self,
+        scope: &str,
+        query: &Query,
+        token: Option<&str>,
+    ) -> Result<Option<Answer>, Refusal> {
         let Some(searched) = self.group_of(query, token) else {
-            return Ok(());
+            return Ok(None);
         };
         if matches!(searched.group, FakeGroup::Open | FakeGroup::Done)
             && let Some(refusal) = self.filter_refusal(&searched)
@@ -3090,18 +3129,32 @@ impl World {
         let asked = token.unwrap_or_default();
         for (at, fault) in self.list_faults.iter_mut().enumerate() {
             match fault {
-                ListFault::PageFails {
+                ListFault::PageAnswers {
                     group,
                     project,
                     page,
+                    answer,
                 } if searched.of(*group, project) && *page == searched.page => {
-                    if self
-                        .failed_pages
-                        .entry(at)
-                        .or_default()
-                        .insert(asked.to_owned())
-                    {
-                        return Err(Refusal::new(500, GROUP_PAGE_FAILED));
+                    let met = self.failed_pages.entry(at).or_default();
+                    if met.insert(asked.to_owned()) {
+                        return match answer {
+                            PageAnswer::Failed => Err(Refusal::new(500, GROUP_PAGE_FAILED)),
+                            PageAnswer::SignedOut => Err(Refusal::empty(401)),
+                            PageAnswer::Limited => Err(Refusal::limited(PAGE_WAIT_SECONDS)),
+                            PageAnswer::Unreadable => ok(json!({"issues": "not a list"})).map(Some),
+                            PageAnswer::Empty => {
+                                self.next_token += 1;
+                                let next = format!("fake-page-{}", self.next_token);
+                                met.insert(next.clone());
+                                let offset = self.tokens.get(asked).map_or(0, |(_, at, _)| *at);
+                                self.tokens.insert(
+                                    next.clone(),
+                                    (scope.to_owned(), offset, searched.page),
+                                );
+                                ok(json!({"issues": [], "isLast": false, "nextPageToken": next}))
+                                    .map(Some)
+                            }
+                        };
                     }
                 }
                 ListFault::Limited {
@@ -3120,7 +3173,7 @@ impl World {
                 _ => {}
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     #[must_use]

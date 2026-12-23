@@ -28,8 +28,8 @@ pub use crate::world::{
     SprintDef, World,
 };
 pub use crate::world::{
-    CommentRec, FakeGroup, FakeSection, FilterFault, GroupSearch, ListFault, PickerRead, RILEY_ID,
-    SAM_ID,
+    CommentRec, FakeGroup, FakeSection, FilterFault, GroupSearch, ListFault, PageAnswer,
+    PickerRead, RILEY_ID, SAM_ID,
 };
 
 #[must_use]
@@ -250,7 +250,7 @@ impl State {
     }
 
     fn delay_for(
-        &self,
+        &mut self,
         call: Option<Call>,
         target: &str,
         searched: Option<&GroupSearch>,

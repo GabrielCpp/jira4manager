@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
 
 use crate::local_jira::{
-    BacklogFault, BoardDef, Call, FakeGroup, FakeJira, ListFault, ScreenKind, descriptions,
+    BacklogFault, BoardDef, Call, FakeGroup, FakeJira, ListFault, PageAnswer, ScreenKind,
+    descriptions,
 };
 use crate::time::civil_from_days;
 use crate::world::{
@@ -22,8 +23,10 @@ backlog-400=<board>, backlog-fail=<board>, board-filter, kanban-filter, filter-c
 omega, closed-route=<project>:<from>:<to>, required-pair-screen=<project>, blocked-column=<project>, \
 move-limited=<destination>, move-fail=<destination>, \
 comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>, \
+card-move-delay=<issue>:<millis>, card-read-delay=<issue>:<millis>, \
 large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], large-picks=<project>, whole-project=<project>, \
 <group>-page-fail=<project>:<page>, <group>-limited=<project>:<seconds>, <group>-delay=<project>:<millis>, \
+<group>-first-delay=<project>:<millis>, <group>-page-<signed-out|limited|empty|unreadable>=<project>:<page>, \
 where <group> is open, done, open-epics, done-epics or children, \
 large-epics=<project>:<open>:<done>, \
 large-section=<project>:<section>:<count>, section-page-fail=<project>:<section>:<page>, \
@@ -928,9 +931,19 @@ fn large_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), S
     Ok(())
 }
 
+const PAGE_ANSWERS: [(&str, PageAnswer); 5] = [
+    ("page-fail", PageAnswer::Failed),
+    ("page-signed-out", PageAnswer::SignedOut),
+    ("page-limited", PageAnswer::Limited),
+    ("page-empty", PageAnswer::Empty),
+    ("page-unreadable", PageAnswer::Unreadable),
+];
+
 fn group_parts(name: &str) -> Option<(FakeGroup, &'static str)> {
-    ["page-fail", "limited", "delay"]
-        .into_iter()
+    PAGE_ANSWERS
+        .iter()
+        .map(|(kind, _)| *kind)
+        .chain(["limited", "first-delay", "delay"])
         .find_map(|kind| {
             let head = name.strip_suffix(kind)?.strip_suffix('-')?;
             let group = match head {
@@ -957,9 +970,13 @@ fn group_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), S
         .split_once(':')
         .map_or((text, None), |(key, value)| (key, Some(value)));
     let project = key.to_owned();
+    let page_answer = PAGE_ANSWERS
+        .iter()
+        .find(|(held, _)| *held == kind)
+        .map(|(_, answer)| *answer);
     let what = match kind {
-        "page-fail" => "page",
-        "delay" => "millis",
+        _ if page_answer.is_some() => "page",
+        "delay" | "first-delay" => "millis",
         _ => "seconds",
     };
     if key.is_empty() || value.is_none() {
@@ -979,16 +996,23 @@ fn group_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), S
         key,
         fake.with_world(|world| world.project(key).is_some()),
     )?;
-    if kind == "page-fail" && amount == 0 {
+    if page_answer.is_some() && amount == 0 {
         return Err(format!("scenario {name}: page 0 is not a page"));
     }
-    let fault = match kind {
-        "page-fail" => ListFault::PageFails {
+    let fault = match (page_answer, kind) {
+        (Some(answer), _) => ListFault::PageAnswers {
             group,
             project,
             page: u32::try_from(amount).map_err(|_| format!("{name}: bad page {amount}"))?,
+            answer,
         },
-        "delay" => ListFault::Delayed {
+        (None, "first-delay") => ListFault::FirstDelayed {
+            group,
+            project,
+            millis: amount,
+            spent: false,
+        },
+        (None, "delay") => ListFault::Delayed {
             group,
             project,
             millis: amount,
@@ -3207,13 +3231,14 @@ fn issue_and_number<'a>(
     Ok((key, value))
 }
 
-fn lookup_delay(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+fn issue_delay(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
     let (key, millis) = issue_and_number(fake, name, arg)?;
-    fake.delay_on(
-        Call::ReadRow,
-        Some(key),
-        std::time::Duration::from_millis(millis),
-    );
+    let call = match name {
+        "card-move-delay" => Call::RunTransition,
+        "card-read-delay" => Call::ReadStatus,
+        _ => Call::ReadRow,
+    };
+    fake.delay_on(call, Some(key), std::time::Duration::from_millis(millis));
     Ok(())
 }
 
@@ -3305,7 +3330,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "board-unreadable" | "backlog-400" | "backlog-fail" => board_setting(fake, name, arg)?,
         "move-limited" | "move-fail" => move_setting(fake, name, arg)?,
         "comments" | "comments-refused" | "comments-delay" => comment_setting(fake, name, arg)?,
-        "lookup-delay" => lookup_delay(fake, name, arg)?,
+        "lookup-delay" | "card-move-delay" | "card-read-delay" => issue_delay(fake, name, arg)?,
         "palette-search-fail" => palette_search_fail(fake, name, arg)?,
         "large-project" => large_setting(fake, name, arg)?,
         "large-picks" => large_picks(fake, required(name, arg)?),

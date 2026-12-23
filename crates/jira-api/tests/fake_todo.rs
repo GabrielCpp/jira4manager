@@ -5,7 +5,7 @@ mod support;
 
 use support::{count, keys};
 
-use jira_api::local_jira::{FakeGroup, FakeJira, ListFault};
+use jira_api::local_jira::{FakeGroup, FakeJira, ListFault, PageAnswer};
 use jira_api::scenario::{
     self, LARGE_MATCH, LARGE_MATCH_AT, LARGE_OPEN, LARGE_RETRY, LARGE_STALL, LARGE_TOTAL,
     large_project, large_todo,
@@ -320,11 +320,82 @@ async fn an_open_page_fails_once_for_each_token_and_a_new_chain_fails_its_own_pa
 }
 
 #[tokio::test]
+async fn a_chosen_page_signs_out_waits_or_reads_as_nothing_once_and_then_answers() {
+    let mut read = Vec::new();
+    for kind in ["signed-out", "limited", "unreadable"] {
+        let fake = small_large();
+        scenario::apply(&fake, &format!("open-page-{kind}=LARGE:2")).unwrap();
+        let first = open_page(&fake, None).await.unwrap();
+        let token = first.next_page_token;
+        let refused = open_page(&fake, token.as_deref()).await.unwrap_err();
+        let after = open_page(&fake, token.as_deref()).await.unwrap();
+        assert_eq!(after.issues.len(), 100, "{kind}");
+        read.push((
+            refused.status_code(),
+            matches!(refused, JiraError::Decode(_)),
+        ));
+    }
+
+    assert_eq!(
+        read,
+        [(Some(401), false), (Some(429), false), (None, true),]
+    );
+}
+
+#[tokio::test]
+async fn an_empty_page_hands_a_token_to_the_rows_it_held_back_and_the_next_fault_meets_that_token()
+{
+    let fake = small_large();
+    scenario::apply(&fake, "open-page-empty=LARGE:1").unwrap();
+    let plain = open_page(&small_large(), None).await.unwrap();
+    let empty = open_page(&fake, None).await.unwrap();
+    let rows = open_page(&fake, empty.next_page_token.as_deref())
+        .await
+        .unwrap();
+    let keys = |page: &SearchPage| {
+        page.issues
+            .iter()
+            .map(|i| i.key.clone())
+            .collect::<Vec<_>>()
+    };
+
+    let failing = small_large();
+    scenario::apply(&failing, "open-page-empty=LARGE:1").unwrap();
+    scenario::apply(&failing, "open-page-fail=LARGE:1").unwrap();
+    let before = open_page(&failing, None).await.unwrap();
+    let refused = open_page(&failing, before.next_page_token.as_deref())
+        .await
+        .unwrap_err();
+
+    assert_eq!((empty.issues.len(), empty.is_last), (0, Some(false)));
+    assert_eq!(keys(&rows), keys(&plain));
+    assert_eq!(before.issues.len(), 0);
+    assert_eq!(refused, failed(500, "The page could not be read."));
+}
+
+#[test]
+fn a_first_delay_holds_the_first_search_of_its_project_and_no_other() {
+    let fake = small_large();
+    scenario::apply(&fake, "open-first-delay=LARGE:31000").unwrap();
+
+    let waits = fake.with_world(|world| {
+        let mut wait = |text: &str| {
+            let searched = world.group_search(text, None).unwrap();
+            world.group_delay(&searched)
+        };
+        [wait(&OPEN.replace("LARGE", "CASE")), wait(OPEN), wait(OPEN)]
+    });
+
+    assert_eq!(waits, [None, Some(31_000), None]);
+}
+
+#[tokio::test]
 async fn a_page_fault_is_met_once_each_time_it_was_added() {
-    let fault = ListFault::PageFails {
+    let fault = ListFault::PageAnswers {
         group: FakeGroup::Open,
         project: "LARGE".to_owned(),
         page: 1,
+        answer: PageAnswer::Failed,
     };
     let mut answers = Vec::new();
     for added in [1, 2] {
@@ -381,6 +452,8 @@ fn the_open_and_type_settings_refuse_a_bad_project_a_bad_type_and_no_argument_by
     let creatable = fake.with_world(|world| world.creatable_types("CASE", None, None));
     for (name, bad_project, bad_type) in [
         ("open-page-fail", "NOPE:12", "CASE:two"),
+        ("open-page-empty", "NOPE:12", "CASE:0"),
+        ("open-first-delay", "NOPE:12", "CASE:soon"),
         ("open-delay", "NOPE:100", "CASE:soon"),
         ("open-limited", "NOPE:5", "CASE:soon"),
         ("phantom-type", "NOPE:Spike", "CASE:Bug"),
