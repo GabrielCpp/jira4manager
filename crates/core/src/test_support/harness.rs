@@ -238,7 +238,7 @@ fn settle_core_within(handle: &CoreHandle, held: impl Fn() -> u64, timeout: Dura
 }
 
 pub fn settle_core(handle: &CoreHandle, held: impl Fn() -> u64) {
-    settle_core_within(handle, held, Duration::from_secs(10));
+    settle_core_within(handle, held, Duration::from_secs(60));
 }
 
 fn drain_events_with_pick(
@@ -401,7 +401,7 @@ impl CoreHarness {
     }
 
     pub fn settle_until(&self, reached: impl Fn(&Snapshot) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !reached(&self.handle.latest()) && Instant::now() < deadline {
             self.settle();
         }

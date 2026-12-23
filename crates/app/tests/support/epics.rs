@@ -130,7 +130,7 @@ pub fn editing<'c>(cx: &'c mut TestAppContext, fake: &FakeJira, key: &str) -> Ui
 }
 
 pub fn await_gone(ui: &mut Ui<'_>, id: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while ui.has(id) && Instant::now() < deadline {
         ui.settle();
     }

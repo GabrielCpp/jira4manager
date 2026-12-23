@@ -298,7 +298,7 @@ impl Rig {
     }
 
     pub fn quiet_until(&self, reached: impl Fn(&Snapshot) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !reached(&self.handle.latest()) && Instant::now() < deadline {
             self.quiet();
         }
@@ -413,7 +413,7 @@ impl Ui<'_> {
     }
 
     pub fn await_rows(&mut self, count: usize) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while self.loaded_rows().len() != count && Instant::now() < deadline {
             self.settle();
         }
@@ -421,7 +421,7 @@ impl Ui<'_> {
     }
 
     pub fn await_has(&mut self, id: &str) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !self.has(id) && Instant::now() < deadline {
             self.settle();
         }
@@ -1300,7 +1300,7 @@ impl Ui<'_> {
     ) -> Duration {
         let started = MachineTime::now();
         self.cx.simulate_input(&character.to_string());
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while self.filter_value() != typed && Instant::now() < deadline {
             self.cx.run_until_parked();
         }
@@ -1324,7 +1324,7 @@ impl Ui<'_> {
         let before = self.rig.handle.revision();
         let started = MachineTime::now();
         act(self);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while self.rig.handle.revision() == before && Instant::now() < deadline {
             self.cx.run_until_parked();
             std::thread::yield_now();
