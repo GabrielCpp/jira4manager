@@ -560,6 +560,15 @@ async fn a_scenario_keeps_one_kind_of_read_waiting() {
         assert_eq!(status, StatusCode::OK, "{uri}");
         assert_eq!(asked.elapsed().as_millis() >= 300, waits, "{uri}");
     }
+    scenario::apply(&fake, "issue-edit-delay=CASE-1:300").unwrap();
+    for (issue, waits) in [("CASE-1", true), ("CASE-2", false)] {
+        let asked = std::time::Instant::now();
+        let edit = json!({"fields": {"summary": "Another title"}});
+        let uri = format!("/rest/api/3/issue/{issue}");
+        let (status, _) = send(&app, "PUT", &uri, Some(edit)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{uri}");
+        assert_eq!(asked.elapsed().as_millis() >= 300, waits, "{uri}");
+    }
 }
 
 #[tokio::test]

@@ -3,7 +3,7 @@ use std::time::Duration;
 use super::{issue_and_number, number, project, required, status_code};
 use crate::local_jira::{Call, FakeGroup, FakeJira, ListFault};
 
-pub(super) const SETTINGS: [&str; 7] = [
+pub(super) const SETTINGS: [&str; 8] = [
     "myself-refused",
     "projects-refused",
     "issue-read-refused",
@@ -11,6 +11,7 @@ pub(super) const SETTINGS: [&str; 7] = [
     "projects-delay",
     "issue-read-delay",
     "offers-delay",
+    "issue-edit-delay",
 ];
 
 pub(super) fn apply(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
@@ -28,12 +29,15 @@ pub(super) fn apply(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<()
         fake.delay_on(Call::Projects, None, Duration::from_millis(millis));
         return Ok(());
     }
-    if name == "issue-read-delay" || name == "offers-delay" {
+    if matches!(
+        name,
+        "issue-read-delay" | "offers-delay" | "issue-edit-delay"
+    ) {
         let (key, millis) = issue_and_number(fake, name, arg)?;
-        let call = if name == "issue-read-delay" {
-            Call::ReadIssue
-        } else {
-            Call::Transitions
+        let call = match name {
+            "issue-read-delay" => Call::ReadIssue,
+            "issue-edit-delay" => Call::EditIssue,
+            _ => Call::Transitions,
         };
         fake.delay_on(call, Some(key), Duration::from_millis(millis));
         return Ok(());
