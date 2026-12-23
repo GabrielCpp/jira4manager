@@ -151,6 +151,15 @@ fn palette_escape_keeps_an_open_pane_open(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn palette_opens_while_the_statuses_of_the_pane_hold_the_focus(cx: &mut TestAppContext) {
+    let mut ui = Ui::signed_in(cx);
+    ui.open_issue("CASE-3");
+    ui.press("s");
+    assert_eq!(ui.focused_id().as_deref(), Some("status-options"));
+    assert_open_in(&mut ui);
+}
+
+#[gpui::test]
 fn palette_is_inert_over_the_create_dialog(cx: &mut TestAppContext) {
     let mut ui = Ui::signed_in(cx);
     ui.click("issues-new-issue");

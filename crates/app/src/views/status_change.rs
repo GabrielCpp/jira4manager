@@ -30,7 +30,8 @@ pub fn render(
         .rounded_md()
         .focus_visible(|style| style.border_color(ring_color(cx)))
         .on_key_down(|event, _, cx| {
-            if matches!(event.keystroke.key.as_str(), "j" | "k" | "up" | "down") {
+            let steps = matches!(event.keystroke.key.as_str(), "j" | "k" | "up" | "down");
+            if steps && !event.keystroke.modifiers.modified() {
                 cx.stop_propagation();
             }
         });
