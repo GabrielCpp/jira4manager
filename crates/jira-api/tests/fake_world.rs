@@ -4783,6 +4783,33 @@ fn the_squad_settings_close_the_sprint_break_a_board_and_break_the_list() {
 }
 
 #[test]
+fn the_sprint_settings_state_sprints_boards_ages_and_people() {
+    let fake = FakeJira::mockup_world();
+    for spec in [
+        "sprint=14:Sprint 14:active:-:2027-12-11:-",
+        "sprint=17:Sprint 17:active:2026-11-16:-:",
+        "in-sprint=CASE-1:17",
+        "assigned=CASE-1:Ana Ruiz",
+        "updated-ago=CASE-1:7500",
+        "no-board=OPS",
+    ] {
+        scenario::apply(&fake, spec).unwrap();
+    }
+
+    fake.with_world(|w| {
+        let active = body(w.board_sprints("1", Some("active"), None, None));
+        let listed = &active["values"];
+        assert_eq!(listed[0]["endDate"], json!("2027-12-11T00:30:00.000Z"));
+        assert_eq!(listed[0].get("startDate"), None);
+        assert_eq!(listed[0].get("goal"), None);
+        assert_eq!(listed[1]["name"], json!("Sprint 17"));
+        assert_eq!(listed[1]["goal"], json!(""));
+        assert!(w.issue("CASE-1").unwrap().assignee.is_some());
+        assert_eq!(body(w.boards(Some("OPS"), None, None))["values"], json!([]));
+    });
+}
+
+#[test]
 fn a_scenario_that_names_an_unknown_board_or_project_is_rejected() {
     let fake = FakeJira::mockup_world();
     for (spec, needle) in [
@@ -4790,6 +4817,14 @@ fn a_scenario_that_names_an_unknown_board_or_project_is_rejected() {
         ("board-unreadable", "needs"),
         ("board-list-fails=NOPE", "project"),
         ("multi-no-sprint=1", "takes no"),
+        ("sprint=14:Sprint 14", "needs"),
+        ("sprint=14:Sprint 14:open:-:-:-", "bad state"),
+        ("sprint=14:Sprint 14:active:-:soon:-", "bad day"),
+        ("in-sprint=CASE-1:99", "no sprint"),
+        ("assigned=CASE-1:Nobody", "no person"),
+        ("sprints-refused=Nowhere:500", "no board"),
+        ("configuration-refused=CASE board:200", "bad status"),
+        ("updated-ago=CASE-1:old", "bad seconds"),
     ] {
         let error = scenario::apply(&fake, spec).unwrap_err();
         assert!(error.contains(needle), "{spec}: {error}");

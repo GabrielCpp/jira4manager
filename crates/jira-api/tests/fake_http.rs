@@ -740,6 +740,43 @@ async fn a_read_of_one_paragraph_field_and_updated_is_a_content_read() {
 }
 
 #[tokio::test]
+async fn a_sprint_restated_over_http_changes_on_its_board_and_on_its_issues() {
+    let (_, app) = app();
+    let sprint = "/rest/agile/1.0/sprint/14";
+    let board = "/rest/agile/1.0/board/1/sprint?state=active";
+    let body = json!({"issues": ["CASE-1"]});
+    send(&app, "POST", &format!("{sprint}/issue"), Some(body)).await;
+
+    let named = json!({"name": "Sprint 14 again", "endDate": "2027-12-11T00:30:00.000Z"});
+    let (renamed, _) = send(&app, "POST", sprint, Some(named)).await;
+    let (_, active) = send(&app, "GET", board, None).await;
+    let (closed, _) = send(&app, "POST", sprint, Some(json!({"state": "closed"}))).await;
+    let (_, none) = send(&app, "GET", board, None).await;
+    let (_, backlog) = send(
+        &app,
+        "GET",
+        "/rest/software/1.0/board/1/backlog?fields=summary",
+        None,
+    )
+    .await;
+    let (gone, _) = send(&app, "POST", "/rest/agile/1.0/sprint/99", Some(json!({}))).await;
+    let (odd, _) = send(&app, "POST", sprint, Some(json!({"colour": "red"}))).await;
+
+    assert_eq!((renamed, closed), (StatusCode::OK, StatusCode::OK));
+    assert_eq!(active["values"][0]["name"], json!("Sprint 14 again"));
+    assert_eq!(
+        active["values"][0]["endDate"],
+        json!("2027-12-11T00:30:00.000Z")
+    );
+    assert_eq!(none["values"], json!([]));
+    assert!(backlog.to_string().contains("CASE-1"), "{backlog}");
+    assert_eq!(
+        (gone, odd),
+        (StatusCode::NOT_FOUND, StatusCode::BAD_REQUEST)
+    );
+}
+
+#[tokio::test]
 async fn the_move_routes_and_the_software_sprint_list_answer_over_http() {
     let (fake, app) = app();
     let body = json!({"issues": ["CASE-1"]});

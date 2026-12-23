@@ -577,6 +577,16 @@ async fn route(
             let call = Call::SprintIssues;
             listed(fake, call, id, raw_query, query, World::sprint_issues).await
         }
+        ("POST", ["rest", "agile", "1.0", "sprint", id]) => {
+            let payload = match json_body(bytes) {
+                Ok(payload) => payload,
+                Err(refusal) => return Some(Err(refusal)),
+            };
+            fake.run(None, id, &payload.to_string(), true, |w| {
+                w.update_sprint(id, &payload)
+            })
+            .await
+        }
         ("POST", ["rest", "agile", "1.0", "sprint", id, "issue"]) => {
             moved(fake, bytes, Some(id)).await
         }

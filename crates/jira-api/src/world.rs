@@ -1499,6 +1499,22 @@ impl World {
         self.sprints.push(sprint);
     }
 
+    pub fn state_sprint(&mut self, sprint: SprintDef) {
+        let value = sprint_value(&sprint, true);
+        for issue in &mut self.issues {
+            let held = issue.extra.get_mut(SPRINT_FIELD);
+            for entry in held.and_then(Value::as_array_mut).into_iter().flatten() {
+                if entry["id"] == json!(sprint.id) {
+                    entry.clone_from(&value);
+                }
+            }
+        }
+        match self.sprint_mut(sprint.id) {
+            Some(held) => *held = sprint,
+            None => self.sprints.push(sprint),
+        }
+    }
+
     pub fn page_sprints(&mut self, size: usize) {
         self.sprint_page = Some(size);
     }
@@ -4514,6 +4530,25 @@ impl World {
             Some(status) => self.move_faults.insert(destination.to_owned(), status),
             None => self.move_faults.remove(destination),
         };
+    }
+
+    pub fn update_sprint(&mut self, id: &str, payload: &Value) -> Outcome {
+        let mut sprint = self.sprint(id)?.clone();
+        let sent = payload.as_object().ok_or_else(bad_payload)?;
+        for (name, value) in sent {
+            let text = value.as_str().ok_or_else(bad_payload)?.to_owned();
+            match name.as_str() {
+                "name" => sprint.name = text,
+                "state" => sprint.state = text,
+                "startDate" => sprint.start = Some(text),
+                "endDate" => sprint.end = Some(text),
+                "goal" => sprint.goal = Some(text),
+                _ => return Err(bad_payload()),
+            }
+        }
+        let value = sprint_value(&sprint, false);
+        self.state_sprint(sprint);
+        ok(value)
     }
 
     pub fn move_to_sprint(&mut self, sprint: &str, payload: &Value) -> Outcome {

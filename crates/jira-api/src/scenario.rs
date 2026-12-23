@@ -11,6 +11,8 @@ use crate::world::{
     generated_project, plain_document,
 };
 
+mod sprints;
+
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
 project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
 done-issue=<project>, unlisted-status=<project>, wont-do=<project>, \
@@ -36,6 +38,9 @@ large-candidates=<project>:<epic summary>:<count>, candidates-page-fail=<project
 section-matches=<project>:<section>:<word>:<count>, section-type=<project>:<section>:<type>:<count>, \
 section-filter-refused=<project>:<section>:<word>:<message>, section-filter-limited=<project>:<section>:<word>, \
 filter-read-fails=<board>, \
+sprint=<id>:<name>:<active|future|closed>:<start day or ->:<end day or ->:<goal or ->, in-sprint=<issue>:<sprint id>, \
+no-board=<project>, sprints-refused=<board>:<status>, configuration-refused=<board>:<status>, \
+updated-ago=<issue>:<seconds>, assigned=<issue>:<person>, \
 large-epic=<project>:<summary>:<children>:<done in the first 1000>:<done in all>, \
 phantom-type=<project>:<type>, filter-failed=<project>:<type>, filter-limited=<project>:<type>, \
 empty-type=<project>:<type>, assignable-people=<project>:<others>:<page>, \
@@ -3352,6 +3357,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "board-unreadable" | "backlog-400" | "backlog-fail" => board_setting(fake, name, arg)?,
         "move-limited" | "move-fail" => move_setting(fake, name, arg)?,
         _ if ISSUE_SETTINGS.contains(&name) => issue_setting(fake, name, arg)?,
+        _ if sprints::SETTINGS.contains(&name) => sprints::apply(fake, name, arg)?,
         "palette-search-fail" => palette_search_fail(fake, name, arg)?,
         "large-project" => large_setting(fake, name, arg)?,
         "large-picks" => large_picks(fake, required(name, arg)?),
