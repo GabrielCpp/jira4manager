@@ -3324,6 +3324,34 @@ const PICKER_SETTINGS: [&str; 6] = [
     "statuses-read-fail",
 ];
 
+const PROJECT_SETTINGS: [&str; 9] = [
+    "no-epic-type",
+    "no-standard-type",
+    "subtask",
+    "epic",
+    "done-issue",
+    "unlisted-status",
+    "wont-do",
+    "value-mix",
+    "priorityless-issue",
+];
+
+fn project_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let key = project(fake, name, arg)?;
+    match name {
+        "no-epic-type" => no_epic_type(fake, key),
+        "no-standard-type" => no_standard_type(fake, key),
+        "subtask" => with_subtask(fake, key),
+        "epic" => with_epic(fake, key),
+        "done-issue" => with_done_issue(fake, key),
+        "unlisted-status" => with_unlisted_status(fake, key, "Blocked"),
+        "wont-do" => with_wont_do(fake, key),
+        "value-mix" => with_value_mix(fake, key),
+        _ => with_priorityless_issue(fake, key),
+    }
+    Ok(())
+}
+
 pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
     let (name, arg) = spec
         .split_once('=')
@@ -3399,16 +3427,8 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;
             with_no_open_issues_in(fake, key);
         }
-        "no-epic-type" => no_epic_type(fake, project(fake, name, arg)?),
-        "no-standard-type" => no_standard_type(fake, project(fake, name, arg)?),
-        "subtask" => with_subtask(fake, project(fake, name, arg)?),
-        "epic" => with_epic(fake, project(fake, name, arg)?),
-        "done-issue" => with_done_issue(fake, project(fake, name, arg)?),
+        _ if PROJECT_SETTINGS.contains(&name) => project_setting(fake, name, arg)?,
         "closed-route" | "required-pair-screen" | "blocked-column" => workflows(fake, name, arg)?,
-        "unlisted-status" => with_unlisted_status(fake, project(fake, name, arg)?, "Blocked"),
-        "wont-do" => with_wont_do(fake, project(fake, name, arg)?),
-        "value-mix" => with_value_mix(fake, project(fake, name, arg)?),
-        "priorityless-issue" => with_priorityless_issue(fake, project(fake, name, arg)?),
         "rich-description" => {
             with_rich_description(fake, issue(fake, name, arg)?, rich_document());
         }

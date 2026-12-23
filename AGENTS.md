@@ -18,11 +18,15 @@ before the code whenever the question is *what* something does, *why* it is so, 
 *how a user reaches it*:
 
 ```bash
-ostler search <term> [--root books,pages,docs] [--service <module>] [--kind rule|endpoint|interaction|action|journey|screen|decision|company|team|product|question|event|outside]
+ostler search "<question>" [--root books,pages,manuals,systems,docs] [--service <module>] [--kind use-case|rule|endpoint|interaction|action|journey|screen|decision|company|team|product|question|event|outside]
 ostler book explain <module> <ClassName>       # everything the book says of one element
 ostler book decisions <module> [--story <id>]  # each decision and the story behind it
 ostler book pages [--level company|team|product]      # the pages above every service, one line each
 ```
+
+A use case from a manual says on its `status:` line whether the app keeps it. "nothing
+found" means no page says it, so the behaviour is undecided. "could not search" means
+the search broke, and says nothing about the product.
 
 A grep over source that starts before a search over the book gets it wrong wherever
 the code has a legacy twin. Read the code to learn *how it is implemented*. A story
