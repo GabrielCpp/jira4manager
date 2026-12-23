@@ -893,6 +893,30 @@ fn the_marks_show_while_a_write_runs_and_clear_on_confirm_and_undo(cx: &mut Test
 }
 
 #[gpui::test]
+fn a_paragraph_field_keeps_its_section_while_its_save_runs(cx: &mut TestAppContext) {
+    let (fake, epics) = edit_world();
+    let key = epics.full.clone();
+    let criteria = format!(
+        "paragraph-{}",
+        screen_field(&fake, &key, "Acceptance criteria")
+    );
+    let mut ui = editing(cx, &fake, &key);
+    let held = fake.hold(Call::EditIssue);
+
+    ui.save_content(&criteria, "Sorted by age");
+
+    assert_epic_marked(&mut ui, &key);
+    assert_eq!(
+        ui.label(&format!("{criteria}-heading")),
+        "Acceptance criteria"
+    );
+    assert_eq!(ui.label(&format!("{criteria}-block-0")), "Sorted by age");
+    held.release();
+    await_gone(&mut ui, &row_mark(&key));
+    assert_eq!(ui.label(&format!("{criteria}-block-0")), "Sorted by age");
+}
+
+#[gpui::test]
 fn refusal_toasts_name_the_epic_and_each_lasts_four_seconds(cx: &mut TestAppContext) {
     let (fake, epics) = edit_world();
     let key = epics.full.clone();
