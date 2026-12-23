@@ -2145,7 +2145,7 @@ impl Shell {
         match &main.projects {
             ProjectsView::Failed(message) => {
                 area = area.child(div().p_3().child(
-                    note("projects-error", Role::Alert, message).text_color(cx.theme().danger),
+                    note("projects-error", Role::Alert, message).text_color(danger_text(cx)),
                 ));
             }
             ProjectsView::NoProject => {

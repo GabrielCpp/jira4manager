@@ -10,7 +10,7 @@ use j4m_core::{CoreHandle, Intent};
 
 use crate::views::description::Reveal;
 use crate::views::send;
-use crate::widget::{button, note, ring_color, select, select_option};
+use crate::widget::{button, danger_text, note, ring_color, select, select_option};
 use crate::{a11y, strings};
 
 pub fn render(
@@ -63,7 +63,7 @@ pub fn render(
         }
         PickerView::Failed(message) => {
             body = body
-                .child(note("status-error", Role::Alert, message).text_color(cx.theme().danger))
+                .child(note("status-error", Role::Alert, message).text_color(danger_text(cx)))
                 .child(
                     button("status-retry", strings::RETRY)
                         .on_click(send(handle, Intent::RetryTransitions)),

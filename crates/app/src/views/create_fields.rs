@@ -18,7 +18,9 @@ use crate::assets::lock_icon;
 use crate::strings;
 use crate::views::option_list::{self, ListActions, Loading};
 use crate::views::send;
-use crate::widget::{button, focus_stop, note, region, text_area, text_input, tick_glyph};
+use crate::widget::{
+    button, danger_text, focus_stop, note, region, text_area, text_input, tick_glyph,
+};
 
 pub const LIST_PREFIX: &str = "create-list";
 const LABEL_WIDTH: f32 = 112.;
@@ -323,11 +325,7 @@ pub fn row(
         .text_color(cx.theme().muted_foreground)
         .child(name_text(field));
     if field.required {
-        head = head.child(
-            div()
-                .text_color(cx.theme().danger)
-                .child(copy::REQUIRED_MARK),
-        );
+        head = head.child(div().text_color(danger_text(cx)).child(copy::REQUIRED_MARK));
     }
     let paragraph = matches!(field.control, FieldControl::Paragraph { .. });
     let row = region(
@@ -383,7 +381,7 @@ pub fn row(
             )
             .pl(px(indent))
             .text_size(px(11.5))
-            .text_color(cx.theme().danger),
+            .text_color(danger_text(cx)),
         );
     }
     row.into_any_element()

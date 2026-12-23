@@ -17,7 +17,9 @@ use crate::strings;
 use crate::views::CLOSE_ICON;
 use crate::views::create_fields::{self, FieldControls, FieldInput};
 use crate::views::send;
-use crate::widget::{button, note, project_dot, region, region_of, text_area, text_input};
+use crate::widget::{
+    button, danger_text, note, project_dot, region, region_of, text_area, text_input,
+};
 
 pub struct DialogControls<'a> {
     pub focus: &'a FocusHandle,
@@ -234,7 +236,7 @@ fn body(
 fn mark_line(id: &str, mark: &str, cx: &App) -> impl IntoElement {
     note(id, Role::Alert, mark)
         .text_size(px(11.5))
-        .text_color(cx.theme().danger)
+        .text_color(danger_text(cx))
 }
 
 fn warning(lines: Div, cx: &App) -> Div {
@@ -252,7 +254,7 @@ fn warning(lines: Div, cx: &App) -> Div {
             Icon::empty()
                 .path(WARNING_ICON)
                 .mt(px(2.))
-                .text_color(cx.theme().danger),
+                .text_color(danger_text(cx)),
         )
         .child(lines.flex_1().min_w_0())
 }

@@ -315,7 +315,7 @@ pub(super) fn content_blocks(
         PaneBody::Loading => {}
         PaneBody::Failed(message) => {
             main = main
-                .child(note("pane-error", Role::Alert, message).text_color(cx.theme().danger))
+                .child(note("pane-error", Role::Alert, message).text_color(danger_text(cx)))
                 .child(
                     button("pane-retry", strings::TRY_AGAIN)
                         .on_click(send(handle, Intent::RetryIssue)),

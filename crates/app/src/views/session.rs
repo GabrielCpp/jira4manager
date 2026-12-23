@@ -9,7 +9,7 @@ use j4m_core::snapshot::SignInView;
 use j4m_core::{CoreHandle, Intent, copy, shows_atlassian_suffix};
 
 use crate::views::send;
-use crate::widget::{button, field_label, link, note, region, text_input};
+use crate::widget::{button, danger_text, field_label, link, note, region, text_input};
 use crate::{a11y, strings};
 
 #[derive(Clone)]
@@ -121,7 +121,7 @@ pub fn render(
         );
     if let Some(error) = &view.error {
         column =
-            column.child(note("sign-in-error", Role::Alert, error).text_color(cx.theme().danger));
+            column.child(note("sign-in-error", Role::Alert, error).text_color(danger_text(cx)));
     }
     region("sign-in-form", strings::SIGN_IN_TITLE, Role::Form).child(column)
 }

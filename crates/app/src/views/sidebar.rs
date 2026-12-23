@@ -7,7 +7,7 @@ use j4m_core::{CoreHandle, Intent, copy};
 
 use crate::views::header::MENU_ID;
 use crate::views::send;
-use crate::widget::{button, note, region, row, select};
+use crate::widget::{button, danger_text, note, region, row, select};
 use crate::{a11y, strings};
 
 pub const WIDTH: f32 = 240.;
@@ -242,7 +242,7 @@ fn project_list(
         ProjectsView::Failed(message) => {
             list = list
                 .child(
-                    note("projects-list-error", Role::Alert, message).text_color(cx.theme().danger),
+                    note("projects-list-error", Role::Alert, message).text_color(danger_text(cx)),
                 )
                 .child(
                     button("projects-retry", strings::TRY_AGAIN)
