@@ -3,7 +3,9 @@
 
 use j4m_core::JiraConnector;
 use j4m_core::adapters::HttpConnector;
-use j4m_core::test_support::epic_request;
+use j4m_core::jql::ListQuery;
+use j4m_core::snapshot::ListKind;
+use j4m_core::test_support::{IssueFilter, SearchText, epic_request};
 use jira_api::{
     BacklogSearch, Credentials, EPIC_ROW_FIELDS, IssueType, JiraError, LoopbackHttp, PAGE_SIZE,
     SectionList, SectionQuery, Site, Token,
@@ -305,14 +307,7 @@ fn the_sandbox_makes_a_label_and_keeps_no_assignee_for_null() {
     )
     .unwrap();
     let row_of = |key: &str| {
-        let jql = j4m_core::jql::ListQuery::of(
-            j4m_core::snapshot::GroupKind::ToDo,
-            &project,
-            std::slice::from_ref(&task.id),
-            None,
-            "",
-        )
-        .jql();
+        let jql = open_tasks(&project, &task.id, &IssueFilter::default());
         for _ in 0..10 {
             let mut token: Option<String> = None;
             for _ in 0..10 {
@@ -334,7 +329,7 @@ fn the_sandbox_makes_a_label_and_keeps_no_assignee_for_null() {
             }
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
-        panic!("{key} is not in the to-do Tasks");
+        panic!("{key} is not in the open Tasks");
     };
     let read = row_of(&labelled.key);
     writeln!(report, "{} labels {:?}", read.key, read.fields.labels).unwrap();
@@ -846,14 +841,14 @@ fn the_sandbox_finds_issues_by_text_in_the_enhanced_search() {
             values: Vec::new(),
         }))
         .unwrap();
-    let jql = j4m_core::jql::ListQuery::of(
-        j4m_core::snapshot::GroupKind::ToDo,
+    let jql = open_tasks(
         &project,
-        std::slice::from_ref(&task.id),
-        None,
-        &words,
-    )
-    .jql();
+        &task.id,
+        &IssueFilter {
+            text: SearchText::read(&words),
+            ..IssueFilter::default()
+        },
+    );
 
     let mut found = Vec::new();
     for _ in 0..30 {
@@ -868,6 +863,16 @@ fn the_sandbox_finds_issues_by_text_in_the_enhanced_search() {
     }
 
     assert_eq!(found, [created.key]);
+}
+
+fn open_tasks(project: &str, type_id: &String, filter: &IssueFilter) -> String {
+    ListQuery::of(
+        ListKind::Open,
+        project,
+        std::slice::from_ref(type_id),
+        filter,
+    )
+    .jql()
 }
 
 fn every_key(
@@ -899,8 +904,8 @@ fn every_key(
 #[test]
 #[ignore = "reads the bugs of one person in the project named by JIRA_PROJECT and writes nothing"]
 fn the_sandbox_counts_one_persons_bugs_as_the_groups_add_up() {
-    use j4m_core::jql::{ListQuery, ValueFilters, ValueKey};
-    use j4m_core::snapshot::{GroupKind, Pill};
+    use j4m_core::jql::{ValueFilters, ValueKey};
+    use j4m_core::snapshot::Pill;
 
     let project = std::env::var("JIRA_PROJECT").unwrap_or_else(|_| "CASE1".to_owned());
     let api = connect();
@@ -922,16 +927,15 @@ fn the_sandbox_counts_one_persons_bugs_as_the_groups_add_up() {
         },
     );
     let group = |kind| {
-        let query = ListQuery::of(kind, &project, std::slice::from_ref(&bug.id), None, "")
-            .with_picks(values.picks());
+        let filter = IssueFilter {
+            picks: values.picks(),
+            ..IssueFilter::default()
+        };
+        let query = ListQuery::of(kind, &project, std::slice::from_ref(&bug.id), &filter);
         every_key(&runtime, &api, &query.jql())
     };
 
-    let mut open: Vec<String> = group(GroupKind::ToDo)
-        .into_iter()
-        .chain(group(GroupKind::InProgress))
-        .collect();
-    open.sort();
+    let open = group(ListKind::Open);
     let listed_open = every_key(
         &runtime,
         &api,
@@ -940,7 +944,7 @@ fn the_sandbox_counts_one_persons_bugs_as_the_groups_add_up() {
             bug.id
         ),
     );
-    let done = group(GroupKind::Done);
+    let done = group(ListKind::Done);
     let listed_done = every_key(
         &runtime,
         &api,

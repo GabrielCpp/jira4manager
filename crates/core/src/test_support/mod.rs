@@ -10,7 +10,9 @@ mod machine_time;
 mod navigate;
 mod stores;
 
+pub use crate::state::issue_filter::IssueFilter;
 pub use crate::state::kept_list::Extent;
+pub use crate::state::search_text::SearchText;
 pub use board::{
     NO_ANSWER, await_sent, backlog_failure, backlog_loaded, backlog_of, backlog_open,
     backlog_sections, backlog_view, board_card, board_columns, board_content, board_end,
