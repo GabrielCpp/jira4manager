@@ -972,6 +972,12 @@ pub enum PageAnswer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListFault {
+    PageEnds {
+        group: FakeGroup,
+        project: String,
+        page: u32,
+        token: bool,
+    },
     PageWaits {
         group: FakeGroup,
         project: String,
@@ -1360,6 +1366,7 @@ pub struct World {
     move_faults: BTreeMap<String, u16>,
     list_faults: Vec<ListFault>,
     failed_pages: BTreeMap<usize, BTreeSet<String>>,
+    undated: BTreeSet<String>,
     section_faults: Vec<SectionFault>,
     text_faults: Vec<TextFault>,
     palette_faults: Vec<PaletteFault>,
@@ -2732,7 +2739,36 @@ impl World {
             self.meet_section_fault(section, next_page_token)?;
             self.meet_text_fault(Some(section), None, &query)?;
         }
-        self.token_page(text, &hits, max_results, fields, next_page_token)
+        let at_odds = self.end_at_odds(&query, next_page_token);
+        let mut answer = self.token_page(text, &hits, max_results, fields, next_page_token)?;
+        match at_odds {
+            Some(true) => answer.body["isLast"] = json!(true),
+            Some(false) => {
+                answer.body["isLast"] = json!(false);
+                if let Some(body) = answer.body.as_object_mut() {
+                    body.remove("nextPageToken");
+                }
+            }
+            None => {}
+        }
+        Ok(answer)
+    }
+
+    fn end_at_odds(&self, query: &Query, asked: Option<&str>) -> Option<bool> {
+        let searched = self.group_of(query, asked)?;
+        self.list_faults.iter().find_map(|fault| match fault {
+            ListFault::PageEnds {
+                group,
+                project,
+                page,
+                token,
+            } if searched.of(*group, project) && *page == searched.page => Some(*token),
+            _ => None,
+        })
+    }
+
+    pub fn keep_dated(&mut self, key: &str) {
+        self.undated.insert(key.to_owned());
     }
 
     pub fn add_list_fault(&mut self, fault: ListFault) {
@@ -3931,7 +3967,7 @@ impl World {
                 written |= self.apply_update(&mut issue, label, ops)?;
             }
         }
-        if written {
+        if written && !self.undated.contains(&issue.key) {
             issue.updated = self.tick();
         }
         if let Some(slot) = self.issue_mut(key) {

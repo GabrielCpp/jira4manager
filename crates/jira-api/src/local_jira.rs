@@ -496,6 +496,10 @@ impl FakeJira {
         self.lock().delay = by;
     }
 
+    pub fn keep_dated(&self, key: &str) {
+        self.lock().world.keep_dated(key);
+    }
+
     pub fn delay_on(&self, call: Call, target: Option<&str>, by: Duration) {
         self.lock()
             .delays

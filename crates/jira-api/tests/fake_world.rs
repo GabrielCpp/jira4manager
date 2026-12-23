@@ -4853,6 +4853,8 @@ fn a_scenario_that_names_an_unknown_board_or_project_is_rejected() {
         ("myself-refused=200", "bad status"),
         ("projects-refused", "needs"),
         ("open-page-waits=CASE:2:-", "needs"),
+        ("open-page-ends=CASE:2:soon", "needs"),
+        ("edit-keeps-date=NOPE-1", "NOPE-1"),
         ("issue-read-refused=NOPE-1:500", "NOPE-1"),
         ("projects-delay", "needs"),
         ("offers-delay=NOPE-1:500", "NOPE-1"),

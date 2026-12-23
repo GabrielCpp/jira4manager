@@ -42,7 +42,7 @@ filter-read-fails=<board>, \
 sprint=<id>:<name>:<active|future|closed>:<start day or ->:<end day or ->:<goal or ->, in-sprint=<issue>:<sprint id>, \
 no-board=<project>, sprints-refused=<board>:<status>, configuration-refused=<board>:<status>, \
 myself-refused=<status>, projects-refused=<status>, issue-read-refused=<issue>:<status>, projects-delay=<millis>, issue-read-delay=<issue>:<millis>, offers-delay=<issue>:<millis>, issue-edit-delay=<issue>:<millis>, \
-open-page-waits=<project>:<page>:<seconds, text or ->:<times>, \
+open-page-waits=<project>:<page>:<seconds, text or ->:<times>, open-page-ends=<project>:<page>:<token or no-token>, edit-keeps-date=<issue>, \
 updated-ago=<issue>:<seconds>, assigned=<issue>:<person>, \
 large-epic=<project>:<summary>:<children>:<done in the first 1000>:<done in all>, \
 phantom-type=<project>:<type>, filter-failed=<project>:<type>, filter-limited=<project>:<type>, \

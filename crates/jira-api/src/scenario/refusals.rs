@@ -1,13 +1,15 @@
 use std::time::Duration;
 
-use super::{issue_and_number, number, project, required, status_code};
+use super::{issue, issue_and_number, number, project, required, status_code};
 use crate::local_jira::{Call, FakeGroup, FakeJira, ListFault};
 
-pub(super) const SETTINGS: [&str; 8] = [
+pub(super) const SETTINGS: [&str; 10] = [
     "myself-refused",
     "projects-refused",
     "issue-read-refused",
     "open-page-waits",
+    "open-page-ends",
+    "edit-keeps-date",
     "projects-delay",
     "issue-read-delay",
     "offers-delay",
@@ -22,6 +24,13 @@ pub(super) fn apply(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<()
     }
     if name == "open-page-waits" {
         return page_waits(fake, name, arg);
+    }
+    if name == "open-page-ends" {
+        return page_ends(fake, name, arg);
+    }
+    if name == "edit-keeps-date" {
+        fake.keep_dated(issue(fake, name, arg)?);
+        return Ok(());
     }
     if name == "projects-delay" {
         let millis =
@@ -49,6 +58,26 @@ pub(super) fn apply(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<()
     };
     let value = u64::try_from(number(name, arg)?).unwrap_or(u64::MAX);
     fake.refuse_next(call, status_code(name, value)?);
+    Ok(())
+}
+
+fn page_ends(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let shape = || format!("{name} needs <project>:<page>:<token or no-token>");
+    let mut parts = required(name, arg)?.splitn(3, ':');
+    let (Some(key), Some(page), Some(end)) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(shape());
+    };
+    let key = project(fake, name, Some(key))?.to_owned();
+    fake.list_fault(ListFault::PageEnds {
+        group: FakeGroup::Open,
+        project: key,
+        page: page.parse().map_err(|_| shape())?,
+        token: match end {
+            "token" => true,
+            "no-token" => false,
+            _ => return Err(shape()),
+        },
+    });
     Ok(())
 }
 

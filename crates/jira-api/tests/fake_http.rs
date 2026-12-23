@@ -572,6 +572,43 @@ async fn a_scenario_keeps_one_kind_of_read_waiting() {
 }
 
 #[tokio::test]
+async fn a_scenario_ends_a_page_where_its_token_says_otherwise() {
+    for (spec, last, token) in [
+        ("open-page-ends=CASE:1:token", true, true),
+        ("open-page-ends=CASE:1:no-token", false, false),
+    ] {
+        let (fake, app) = app();
+        scenario::apply(&fake, spec).unwrap();
+        let asked = json!({
+            "jql": "project = \"CASE\" AND statusCategory != Done ORDER BY priority DESC, updated DESC",
+            "fields": ["summary"],
+            "maxResults": 2
+        });
+        let (status, body) = send(&app, "POST", "/rest/api/3/search/jql", Some(asked)).await;
+        assert_eq!(status, StatusCode::OK, "{spec}");
+        assert_eq!(body["issues"].as_array().unwrap().len(), 2, "{spec}");
+        assert_eq!(body["isLast"], json!(last), "{spec}");
+        assert_eq!(body["nextPageToken"].is_string(), token, "{spec}");
+    }
+}
+
+#[tokio::test]
+async fn a_scenario_keeps_the_updated_time_of_an_issue_that_is_edited() {
+    let (fake, app) = app();
+    scenario::apply(&fake, "edit-keeps-date=CASE-1").unwrap();
+    for (issue, kept) in [("CASE-1", true), ("CASE-2", false)] {
+        let uri = format!("/rest/api/3/issue/{issue}");
+        let (_, before) = send(&app, "GET", &uri, None).await;
+        let edit = json!({"fields": {"summary": "Another title"}});
+        send(&app, "PUT", &uri, Some(edit)).await;
+        let (_, after) = send(&app, "GET", &uri, None).await;
+        assert_eq!(after["fields"]["summary"], json!("Another title"), "{uri}");
+        let same = before["fields"]["updated"] == after["fields"]["updated"];
+        assert_eq!(same, kept, "{uri}");
+    }
+}
+
+#[tokio::test]
 async fn a_scenario_limits_a_page_with_the_wait_it_names_as_often_as_it_says() {
     let (fake, app) = app();
     for spec in [
