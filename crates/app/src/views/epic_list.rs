@@ -16,6 +16,7 @@ use crate::views::layout::RowFit;
 use crate::views::list_states::{self, centered, glyph, placeholders, retry_button};
 use crate::views::progress_bar::Look;
 use crate::views::undrawn::{self, UndrawnNode};
+use crate::views::windowed;
 use crate::views::{PLUS_ICON, issues_toolbar, list_end, progress_bar, send};
 use crate::widget::{
     Btn, avatar, button, focus_ring, note, quiet_text, ring_color, row, saving_mark, select, tally,
@@ -429,10 +430,16 @@ pub fn render(
                 .child(
                     gpui::list(controls.rows.clone(), move |at, _, cx| {
                         let _scope = a11y::enter("epics");
-                        render_entry(&shown[at], look, &handle, cx)
+                        a11y::item(&windowed::entry_key("epics", at), || {
+                            render_entry(&shown[at], look, &handle, cx)
+                        })
                     })
                     .size_full(),
                 )
+                .child(windowed::forget_measured(
+                    controls.rows.clone(),
+                    |at, _, _| Some(windowed::entry_key("epics", at)),
+                ))
                 .child(list_end::layer("epics", ends, &layer_handle));
         }
     }

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, App, FocusHandle, InteractiveElement as _, IntoElement, ListAlignment, ListOffset,
-    ListState, MouseButton, ParentElement as _, Pixels, Styled as _, div, px,
+    ListState, MouseButton, ParentElement as _, Pixels, Styled as _, Window, canvas, div, px,
 };
 
 use crate::a11y;
@@ -113,6 +113,43 @@ impl Items {
     pub fn holders(&self) -> Vec<Option<Holder>> {
         self.holders.clone()
     }
+}
+
+#[must_use]
+pub fn entry_key(scope: &str, at: usize) -> String {
+    format!("{scope}-entry-{at}")
+}
+
+fn in_view(rows: &ListState, at: usize) -> bool {
+    rows.bounds_for_item(at)
+        .is_some_and(|item| item.top() < rows.viewport_bounds().bottom())
+}
+
+pub fn forget_measured(
+    rows: ListState,
+    key: impl Fn(usize, &Window, &App) -> Option<String> + 'static,
+) -> impl IntoElement {
+    canvas(
+        move |_, window, cx| {
+            for at in 0..rows.item_count() {
+                if !in_view(&rows, at)
+                    && let Some(key) = key(at, window, cx)
+                {
+                    a11y::forget(&key);
+                }
+            }
+        },
+        |_, (), _, _| (),
+    )
+    .absolute()
+    .size_0()
+}
+
+#[must_use]
+pub fn unfocused_key(holder: Option<&Holder>, window: &Window, cx: &App) -> Option<String> {
+    holder
+        .filter(|held| !held.focus.contains_focused(window, cx))
+        .map(|held| held.key.clone())
 }
 
 fn key_of(held: &Holder) -> &str {

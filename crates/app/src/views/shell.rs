@@ -870,6 +870,12 @@ impl Shell {
         });
         let group = self.group_focus.is_due().then(|| {
             after_prepaint(shell, |shell, window, cx| {
+                if let Some(target) = shell.group_focus.out_of_view(window)
+                    && shell.reveal_focus(&target)
+                {
+                    cx.notify();
+                    return;
+                }
                 let due = &mut shell.group_focus;
                 let target = due.target().map(str::to_owned);
                 due.pay(&shell.focus, &shell.list_focus, window, cx);
@@ -1871,7 +1877,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn reveal_focus(&self, target: &str) {
+    fn reveal_focus(&self, target: &str) -> bool {
         let main = main_of(&self.snapshot);
         let in_issues = main
             .and_then(|main| main.issues.as_ref())
@@ -1890,7 +1896,10 @@ impl Shell {
         {
             self.epics.child_rows.want(key);
             self.epics.child_rows.reveal(&self.epics.reveal.scroll, at);
+        } else {
+            return false;
         }
+        true
     }
 
     fn snapshot_list(&self) -> Option<(bool, usize)> {

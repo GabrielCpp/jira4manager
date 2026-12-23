@@ -819,7 +819,8 @@ fn list(
         menu_controls: controls.menu.clone(),
         moves: controls.scroll.moves.clone(),
     });
-    let holders = controls.scroll.items.holders();
+    let holders = Rc::new(controls.scroll.items.holders());
+    let measured = Rc::clone(&holders);
     let body = controls.focus.clone();
     let walked = Rc::clone(&drawing);
     let rows = gpui::list(controls.scroll.rows(), move |at, _, cx| {
@@ -862,6 +863,12 @@ fn list(
             edge.follow(target, event.event.position, window, cx);
         })
         .child(rows)
+        .child(windowed::forget_measured(
+            controls.scroll.rows(),
+            move |at, window, cx| {
+                windowed::unfocused_key(measured.get(at).and_then(Option::as_ref), window, cx)
+            },
+        ))
         .child(layer);
     let area = dimmed::dimmed(area, backlog.bar.as_ref().is_some_and(|bar| bar.dimmed), id);
     let scrolled = controls.scroll.rows();

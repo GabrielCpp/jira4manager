@@ -17,6 +17,7 @@ use crate::views::list_states::{self, Failure, centered, glyph, placeholders, re
 use crate::views::tick_picker::PickerControls;
 use crate::views::undrawn::{self, UndrawnNode};
 use crate::views::value_pills::{FocusTarget, Pending};
+use crate::views::windowed;
 use crate::views::{filter, issues_toolbar, list_end, refused_filter, send};
 use crate::widget::{button, focus_ring, note, region, ring_color, select};
 use crate::{a11y, strings};
@@ -162,7 +163,9 @@ fn windowed_rows(
     };
     gpui::list(controls.rows.clone(), move |at, _, cx| {
         let _scope = a11y::enter("issues");
-        render_entry(&shown[at], &drawn, cx)
+        a11y::item(&windowed::entry_key("issues", at), || {
+            render_entry(&shown[at], &drawn, cx)
+        })
     })
     .size_full()
 }
@@ -209,6 +212,10 @@ pub fn render(
             list = list
                 .a11y_synthetic_children(move |tree| undrawn::expose(&all, tree))
                 .child(windowed_rows(&issues.state, controls, handle))
+                .child(windowed::forget_measured(
+                    controls.rows.clone(),
+                    |at, _, _| Some(windowed::entry_key("issues", at)),
+                ))
                 .child(list_end::layer("issues", ends, handle));
         }
         IssuesState::Empty { banner } => {

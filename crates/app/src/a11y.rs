@@ -158,6 +158,10 @@ pub fn item<T>(key: &str, draw: impl FnOnce() -> T) -> T {
     drawn
 }
 
+pub fn forget(item: &str) {
+    in_frame(|frame| frame.forget(item));
+}
+
 pub fn update(id: &str, change: impl FnOnce(&mut Node)) {
     STATE.with_borrow_mut(|state| {
         let Some(window) = state.current else {

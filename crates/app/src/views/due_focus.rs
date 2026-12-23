@@ -2,9 +2,12 @@ use gpui::{App, FocusHandle, Window};
 
 use crate::a11y;
 
+const REVEALS: u8 = 3;
+
 struct Owed {
     target: String,
     holder: Option<FocusHandle>,
+    reveals: u8,
 }
 
 #[derive(Default)]
@@ -17,6 +20,7 @@ impl DueFocus {
         self.owed = Some(Owed {
             target,
             holder: window.focused(cx),
+            reveals: REVEALS,
         });
     }
 
@@ -27,6 +31,15 @@ impl DueFocus {
     #[must_use]
     pub fn target(&self) -> Option<&str> {
         self.owed.as_ref().map(|owed| owed.target.as_str())
+    }
+
+    pub fn out_of_view(&mut self, window: &Window) -> Option<String> {
+        let owed = self.owed.as_mut()?;
+        if a11y::drawn(&owed.target, window) {
+            return None;
+        }
+        owed.reveals = owed.reveals.checked_sub(1)?;
+        Some(owed.target.clone())
     }
 
     #[must_use]
