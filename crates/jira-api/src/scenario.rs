@@ -16,7 +16,7 @@ mod sprints;
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
 project-without-open-issues[=<project>], subtask=<project>, epic=<project>, \
-done-issue=<project>, unlisted-status=<project>, wont-do=<project>, \
+done-issue=<project>, unlisted-status=<project>, sprint-unmapped, wont-do=<project>, \
 priorityless-issue=<project>, rich-description=<issue>, no-description=<issue>, description-<case>=<issue>, \
 duplicate-transitions=<issue>, no-transitions=<issue>, transition-screen[=<status>], \
 value-mix=<project>, create-people, epic-create, child-create, epic-edit, attach, \
@@ -3366,6 +3366,10 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "multi-mix" => {
             bare(name, arg)?;
             let _ = multi_mix(fake);
+        }
+        "sprint-unmapped" => {
+            bare(name, arg)?;
+            let _ = sprint_unmapped(fake);
         }
         "multi-no-sprint" => {
             bare(name, arg)?;

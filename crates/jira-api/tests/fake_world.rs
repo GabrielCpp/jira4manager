@@ -4810,6 +4810,30 @@ fn the_sprint_settings_state_sprints_boards_ages_and_people() {
 }
 
 #[test]
+fn an_unmapped_sprint_issue_has_a_status_no_column_holds() {
+    let fake = FakeJira::mockup_world();
+    for spec in [
+        "board-filter",
+        "large-section=CASE:Sprint 14:0",
+        "sprint-unmapped",
+    ] {
+        scenario::apply(&fake, spec).unwrap();
+    }
+
+    fake.with_world(|w| {
+        let columns = body(w.board_configuration("1"))["columnConfig"]["columns"].clone();
+        let named: Vec<_> = columns
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|each| each["name"].clone())
+            .collect();
+        assert!(!named.contains(&json!("Blocked")), "{named:?}");
+        assert_eq!(w.issue("CASE-13").unwrap().summary, "Waiting on the vendor");
+    });
+}
+
+#[test]
 fn a_scenario_that_names_an_unknown_board_or_project_is_rejected() {
     let fake = FakeJira::mockup_world();
     for (spec, needle) in [
@@ -4817,6 +4841,7 @@ fn a_scenario_that_names_an_unknown_board_or_project_is_rejected() {
         ("board-unreadable", "needs"),
         ("board-list-fails=NOPE", "project"),
         ("multi-no-sprint=1", "takes no"),
+        ("sprint-unmapped=CASE", "takes no"),
         ("sprint=14:Sprint 14", "needs"),
         ("sprint=14:Sprint 14:open:-:-:-", "bad state"),
         ("sprint=14:Sprint 14:active:-:soon:-", "bad day"),
