@@ -536,6 +536,33 @@ async fn a_scenario_refuses_the_next_sign_in_project_and_issue_reads_once() {
 }
 
 #[tokio::test]
+async fn a_scenario_keeps_one_kind_of_read_waiting() {
+    let (fake, app) = app();
+    for spec in [
+        "projects-delay=300",
+        "issue-read-delay=CASE-1:300",
+        "offers-delay=CASE-1:300",
+    ] {
+        scenario::apply(&fake, spec).unwrap();
+    }
+    for (uri, waits) in [
+        (
+            "/rest/api/3/project/search?startAt=0&maxResults=100&orderBy=name",
+            true,
+        ),
+        ("/rest/api/3/issue/CASE-1", true),
+        ("/rest/api/3/issue/CASE-1/transitions", true),
+        ("/rest/api/3/issue/CASE-2", false),
+        ("/rest/api/3/myself", false),
+    ] {
+        let asked = std::time::Instant::now();
+        let (status, _) = send(&app, "GET", uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(asked.elapsed().as_millis() >= 300, waits, "{uri}");
+    }
+}
+
+#[tokio::test]
 async fn a_scenario_limits_a_page_with_the_wait_it_names_as_often_as_it_says() {
     let (fake, app) = app();
     for spec in [

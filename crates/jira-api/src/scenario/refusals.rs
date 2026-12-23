@@ -1,11 +1,16 @@
+use std::time::Duration;
+
 use super::{issue_and_number, number, project, required, status_code};
 use crate::local_jira::{Call, FakeGroup, FakeJira, ListFault};
 
-pub(super) const SETTINGS: [&str; 4] = [
+pub(super) const SETTINGS: [&str; 7] = [
     "myself-refused",
     "projects-refused",
     "issue-read-refused",
     "open-page-waits",
+    "projects-delay",
+    "issue-read-delay",
+    "offers-delay",
 ];
 
 pub(super) fn apply(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
@@ -16,6 +21,22 @@ pub(super) fn apply(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<()
     }
     if name == "open-page-waits" {
         return page_waits(fake, name, arg);
+    }
+    if name == "projects-delay" {
+        let millis =
+            u64::try_from(number(name, arg)?).map_err(|_| format!("{name}: bad millis"))?;
+        fake.delay_on(Call::Projects, None, Duration::from_millis(millis));
+        return Ok(());
+    }
+    if name == "issue-read-delay" || name == "offers-delay" {
+        let (key, millis) = issue_and_number(fake, name, arg)?;
+        let call = if name == "issue-read-delay" {
+            Call::ReadIssue
+        } else {
+            Call::Transitions
+        };
+        fake.delay_on(call, Some(key), Duration::from_millis(millis));
+        return Ok(());
     }
     let call = if name == "myself-refused" {
         Call::Myself
