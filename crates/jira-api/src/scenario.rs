@@ -43,7 +43,7 @@ no-board=<project>, sprints-refused=<board>:<status>, configuration-refused=<boa
 updated-ago=<issue>:<seconds>, assigned=<issue>:<person>, \
 large-epic=<project>:<summary>:<children>:<done in the first 1000>:<done in all>, \
 phantom-type=<project>:<type>, filter-failed=<project>:<type>, filter-limited=<project>:<type>, \
-empty-type=<project>:<type>, no-epic-type=<project>, no-standard-type=<project>, assignable-people=<project>:<others>:<page>, \
+empty-type=<project>:<type>, needs-description=<project>:<type>, no-epic-type=<project>, no-standard-type=<project>, assignable-people=<project>:<others>:<page>, \
 phantom-person=<project>:<name>, people-page-fail=<project>:<page>, \
 picker-values=<project>, phantom-epic=<project>:<name>, \
 epics-read-fail=<project>:<times>, labels-read-fail=<project>:<times>, \
@@ -1059,6 +1059,7 @@ fn type_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), St
         match name {
             "filter-failed" => world.add_filter_fault(FilterFault::Failed { project, type_id }),
             "filter-limited" => world.add_filter_fault(FilterFault::Limited { project, type_id }),
+            "needs-description" => world.require_on_edit(key, type_name, "description"),
             _ => world.remove_type(key, type_name),
         }
         Ok(())
@@ -3368,7 +3369,8 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         listed if is_section_setting(listed) => epics_setting(fake, name, arg)?,
         "whole-project" => whole_project(fake, required(name, arg)?),
         group if is_group_setting(group) => group_setting(fake, name, arg)?,
-        "phantom-type" | "filter-failed" | "filter-limited" | "empty-type" => {
+        "phantom-type" | "filter-failed" | "filter-limited" | "empty-type"
+        | "needs-description" => {
             type_setting(fake, name, arg)?;
         }
         "assignable-people" | "phantom-person" | "people-page-fail" => {

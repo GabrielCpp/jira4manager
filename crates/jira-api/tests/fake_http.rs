@@ -160,6 +160,22 @@ async fn a_project_can_withhold_its_epic_type_or_its_standard_types() {
 }
 
 #[tokio::test]
+async fn a_type_can_need_a_description_on_its_edit_screen_alone() {
+    let (fake, app) = app();
+    scenario::apply(&fake, "needs-description=CASE:Task").unwrap();
+    let mut needed = Vec::new();
+    for key in ["CASE-1", "CASE-2"] {
+        let uri = format!("/rest/api/3/issue/{key}?expand=editmeta");
+        let (_, issue) = send(&app, "GET", &uri, None).await;
+        needed.push(issue["editmeta"]["fields"]["description"]["required"].clone());
+    }
+
+    assert_eq!(needed, [json!(true), json!(false)]);
+    let error = scenario::apply(&fake, "needs-description=CASE:Riddle").unwrap_err();
+    assert!(error.contains("Riddle"), "{error}");
+}
+
+#[tokio::test]
 async fn createmeta_lists_types_and_fields() {
     let (_, app) = app();
     let (status, types) = send(
