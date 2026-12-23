@@ -1551,6 +1551,35 @@ async fn a_card_delay_holds_the_move_or_the_read_of_its_issue_and_not_the_other_
     );
 }
 
+#[tokio::test]
+async fn a_card_refusal_turns_away_one_call_about_its_issue_and_leaves_the_issue_as_it_was() {
+    let moves = "/rest/api/3/issue/CASE-1/transitions";
+    let mut told = Vec::new();
+    for setting in [
+        "card-offer-refused=CASE-1:429",
+        "card-move-refused=CASE-1:503",
+    ] {
+        let (fake, app) = app();
+        scenario::apply(&fake, setting).unwrap();
+        let (offered, _) = send(&app, "GET", moves, None).await;
+        let (_, offer) = send(&app, "GET", moves, None).await;
+        let write = json!({"transition": {"id": offer["transitions"][0]["id"]}});
+        let (first, _) = send(&app, "POST", moves, Some(write.clone())).await;
+        let (_, after) = send(&app, "GET", moves, None).await;
+        let (second, _) = send(&app, "POST", moves, Some(write)).await;
+        told.push((
+            offered.as_u16(),
+            first.as_u16(),
+            after == offer,
+            second.as_u16(),
+        ));
+    }
+
+    assert_eq!(told[0].0, 429);
+    assert_eq!(told[0].1, 204);
+    assert_eq!(told[1], (200, 503, true, 204));
+}
+
 #[test]
 fn the_lookup_delay_scenario_names_what_it_needs() {
     let fake = FakeJira::mockup_world();
@@ -1561,6 +1590,8 @@ fn the_lookup_delay_scenario_names_what_it_needs() {
         ("lookup-delay=CASE-9999:10", "no issue CASE-9999"),
         ("card-move-delay=CASE-9999:10", "no issue CASE-9999"),
         ("card-read-delay=CASE-1:soon", "needs a number"),
+        ("card-move-refused=CASE-9999:503", "no issue CASE-9999"),
+        ("card-offer-refused=CASE-1:200", "bad status 200"),
     ] {
         let error = scenario::apply(&fake, spec).unwrap_err();
         assert!(error.contains(needle), "{spec}: {error}");

@@ -24,6 +24,7 @@ omega, closed-route=<project>:<from>:<to>, required-pair-screen=<project>, block
 move-limited=<destination>, move-fail=<destination>, \
 comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>, \
 card-move-delay=<issue>:<millis>, card-read-delay=<issue>:<millis>, \
+card-move-refused=<issue>:<status>, card-offer-refused=<issue>:<status>, \
 large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], large-picks=<project>, whole-project=<project>, \
 <group>-page-fail=<project>:<page>, <group>-limited=<project>:<seconds>, <group>-delay=<project>:<millis>, \
 <group>-first-delay=<project>:<millis>, <group>-page-<signed-out|limited|empty|unreadable>=<project>:<page>, \
@@ -3231,30 +3232,46 @@ fn issue_and_number<'a>(
     Ok((key, value))
 }
 
-fn issue_delay(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
-    let (key, millis) = issue_and_number(fake, name, arg)?;
-    let call = match name {
-        "card-move-delay" => Call::RunTransition,
-        "card-read-delay" => Call::ReadStatus,
-        _ => Call::ReadRow,
-    };
-    fake.delay_on(call, Some(key), std::time::Duration::from_millis(millis));
-    Ok(())
+fn status_code(name: &str, value: u64) -> Result<u16, String> {
+    u16::try_from(value)
+        .ok()
+        .filter(|status| (400..600).contains(status))
+        .ok_or_else(|| format!("{name}: bad status {value}"))
 }
 
-fn comment_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+const ISSUE_SETTINGS: [&str; 8] = [
+    "comments",
+    "comments-refused",
+    "comments-delay",
+    "lookup-delay",
+    "card-move-delay",
+    "card-read-delay",
+    "card-move-refused",
+    "card-offer-refused",
+];
+
+fn issue_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
     let (key, value) = issue_and_number(fake, name, arg)?;
     match name {
-        "comments" => with_comments(fake, key, usize::try_from(value).unwrap_or(usize::MAX)),
-        "comments-refused" => {
-            let status = u16::try_from(value).map_err(|_| format!("{name}: bad status {value}"))?;
-            fake.refuse_next_on(Call::IssueComments, key, status);
+        "card-move-refused" => {
+            fake.refuse_next_on(Call::RunTransition, key, status_code(name, value)?);
         }
-        _ => fake.delay_on(
-            Call::IssueComments,
-            Some(key),
-            std::time::Duration::from_millis(value),
-        ),
+        "card-offer-refused" => {
+            fake.refuse_next_on(Call::Transitions, key, status_code(name, value)?);
+        }
+        "comments-refused" => {
+            fake.refuse_next_on(Call::IssueComments, key, status_code(name, value)?);
+        }
+        "comments" => with_comments(fake, key, usize::try_from(value).unwrap_or(usize::MAX)),
+        _ => {
+            let call = match name {
+                "comments-delay" => Call::IssueComments,
+                "card-move-delay" => Call::RunTransition,
+                "card-read-delay" => Call::ReadStatus,
+                _ => Call::ReadRow,
+            };
+            fake.delay_on(call, Some(key), std::time::Duration::from_millis(value));
+        }
     }
     Ok(())
 }
@@ -3329,8 +3346,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         }
         "board-unreadable" | "backlog-400" | "backlog-fail" => board_setting(fake, name, arg)?,
         "move-limited" | "move-fail" => move_setting(fake, name, arg)?,
-        "comments" | "comments-refused" | "comments-delay" => comment_setting(fake, name, arg)?,
-        "lookup-delay" | "card-move-delay" | "card-read-delay" => issue_delay(fake, name, arg)?,
+        _ if ISSUE_SETTINGS.contains(&name) => issue_setting(fake, name, arg)?,
         "palette-search-fail" => palette_search_fail(fake, name, arg)?,
         "large-project" => large_setting(fake, name, arg)?,
         "large-picks" => large_picks(fake, required(name, arg)?),

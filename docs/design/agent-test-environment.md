@@ -93,6 +93,8 @@ Layers 4 and 5 prove the views in a test harness. Layer 6 starts the real binary
 | `transition-screen[=<status>]` | Asks for a transition screen. The default status is `Done`. |
 | `comments=<issue>:<count>` | Adds `<count>` plain comments to the issue, oldest first. The fake pages them 100 at a time, as Jira does. |
 | `comments-refused=<issue>:<status>` | The next comment read of the issue answers `<status>`. |
+| `card-offer-refused=<issue>:<status>` | The next read of the transitions of the issue answers `<status>`, from 400 to 599. |
+| `card-move-refused=<issue>:<status>` | The next transition of the issue answers `<status>`, from 400 to 599, and the issue keeps its status. |
 | `comments-delay=<issue>:<millis>` | Every comment read of the issue waits `<millis>` before it answers. |
 | `palette-search-fail=<project>:<word>` | The next Go to issue search of the project whose text holds `<word>` answers 500 with no body. It fails once and a Try again then answers. Only a search of 20 with no type clause counts, so no list is touched. |
 | `lookup-delay=<issue>:<millis>` | Every row read of the issue, which is also the Go to issue key lookup, waits `<millis>` before it answers. |
