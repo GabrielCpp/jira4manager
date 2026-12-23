@@ -17,7 +17,7 @@ use crate::views::undrawn::UndrawnNode;
 use crate::views::value_pills::{LabelPress, own_press};
 use crate::widget::{
     self, LABEL_MAX, Row, avatar, button, chip_button, header, note, quiet_text, region, row,
-    saving_mark, tick_glyph, tip,
+    saving_mark, silent_saving_mark, tick_glyph, tip,
 };
 use crate::{a11y, strings};
 
@@ -473,7 +473,12 @@ pub fn issue_row(
             .children(move_to),
     );
     if item.saving {
-        line = line.child(saving_mark(&id, quiet));
+        let mark = if item.open_in_pane {
+            silent_saving_mark
+        } else {
+            saving_mark
+        };
+        line = line.child(mark(&id, quiet));
     }
     line
 }

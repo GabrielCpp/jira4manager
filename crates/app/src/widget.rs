@@ -1268,7 +1268,20 @@ pub fn field_label(field_id: &str, text: &str) -> Div {
 
 #[must_use]
 pub fn saving_mark(row_id: &str, color: Hsla) -> Stateful<Div> {
-    note(&format!("{row_id}-saving"), Role::Status, strings::SAVING)
+    saving_note(note, row_id, color)
+}
+
+#[must_use]
+pub fn silent_saving_mark(row_id: &str, color: Hsla) -> Stateful<Div> {
+    saving_note(silent_note, row_id, color)
+}
+
+fn saving_note(
+    drawn: fn(&str, Role, &str) -> Stateful<Div>,
+    row_id: &str,
+    color: Hsla,
+) -> Stateful<Div> {
+    drawn(&format!("{row_id}-saving"), Role::Status, strings::SAVING)
         .text_xs()
         .text_color(color)
 }

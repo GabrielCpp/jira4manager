@@ -1095,6 +1095,7 @@ pub struct RowView {
     pub summary: String,
     pub status: String,
     pub selected: bool,
+    pub open_in_pane: bool,
     pub saving: bool,
     pub priority: Option<String>,
     pub issue_type: Option<String>,

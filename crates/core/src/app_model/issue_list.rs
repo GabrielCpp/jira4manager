@@ -580,6 +580,7 @@ impl AppModel {
             summary: row.fields.summary.clone(),
             status: self.shown_status(&row.key, &row.fields.status),
             selected,
+            open_in_pane: self.pane.as_ref().is_some_and(|pane| pane.key == row.key),
             saving: self.issue_saving(&row.key),
             priority: row
                 .fields

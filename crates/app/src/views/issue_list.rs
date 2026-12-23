@@ -328,6 +328,7 @@ mod tests {
             summary: format!("summary of {key}"),
             status: "To Do".to_owned(),
             selected: false,
+            open_in_pane: false,
             saving: false,
             priority: None,
             issue_type: None,

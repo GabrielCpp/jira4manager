@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use accesskit::Live;
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
@@ -24,7 +25,8 @@ fn pending_pick(cx: &mut TestAppContext) -> (Ui<'_>, jira_api::local_jira::Held)
 fn status_change_saving_marks_row_and_pane(cx: &mut TestAppContext) {
     let (mut ui, held) = pending_pick(cx);
     assert!(ui.has("issue-CASE-3-saving"));
-    assert!(ui.has("pane-saving"));
+    assert_eq!(ui.node("pane-saving").live, Some(Live::Polite));
+    assert_eq!(ui.node("issue-CASE-3-saving").live, None);
     assert_eq!(ui.label("pane-status"), "In Progress");
     assert!(ui.row_label("CASE-3").ends_with(" In Progress"));
     assert!(ui.options().iter().all(|node| node.disabled));
@@ -42,7 +44,7 @@ fn status_change_saving_marks_row_and_pane(cx: &mut TestAppContext) {
 fn status_change_saving_survives_pane_and_row_moves(cx: &mut TestAppContext) {
     let (mut ui, held) = pending_pick(cx);
     ui.click("pane-close");
-    assert!(ui.has("issue-CASE-3-saving"));
+    assert_eq!(ui.node("issue-CASE-3-saving").live, Some(Live::Polite));
     ui.open_issue("CASE-4");
     assert!(!ui.has("pane-saving"));
     support::some(ui.options());
