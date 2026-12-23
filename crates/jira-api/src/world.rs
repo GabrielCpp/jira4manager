@@ -483,6 +483,7 @@ pub struct Refusal {
     pub status: u16,
     pub body: Value,
     pub retry_after: Option<u64>,
+    pub wait_text: Option<String>,
 }
 
 impl Refusal {
@@ -492,6 +493,7 @@ impl Refusal {
             status,
             body: json!({"errorMessages": [text], "errors": {}}),
             retry_after: None,
+            wait_text: None,
         }
     }
 
@@ -501,6 +503,15 @@ impl Refusal {
             status,
             body: Value::Null,
             retry_after: None,
+            wait_text: None,
+        }
+    }
+
+    #[must_use]
+    pub fn limited_saying(wait: Option<&str>) -> Self {
+        Self {
+            wait_text: wait.map(str::to_owned),
+            ..Self::new(429, TODO_LIMITED)
         }
     }
 
@@ -553,6 +564,7 @@ fn field_error(field: &str, text: &str) -> Refusal {
         status: 400,
         body: json!({"errorMessages": [], "errors": {field: text}}),
         retry_after: None,
+        wait_text: None,
     }
 }
 
@@ -960,6 +972,13 @@ pub enum PageAnswer {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListFault {
+    PageWaits {
+        group: FakeGroup,
+        project: String,
+        page: u32,
+        wait: Option<String>,
+        times: u32,
+    },
     PageAnswers {
         group: FakeGroup,
         project: String,
@@ -3151,6 +3170,16 @@ impl World {
         let asked = token.unwrap_or_default();
         for (at, fault) in self.list_faults.iter_mut().enumerate() {
             match fault {
+                ListFault::PageWaits {
+                    group,
+                    project,
+                    page,
+                    wait,
+                    times,
+                } if searched.of(*group, project) && *page == searched.page && *times > 0 => {
+                    *times -= 1;
+                    return Err(Refusal::limited_saying(wait.as_deref()));
+                }
                 ListFault::PageAnswers {
                     group,
                     project,

@@ -510,6 +510,64 @@ async fn the_edit_and_the_summary_read_over_http_are_recorded_as_their_own_calls
 }
 
 #[tokio::test]
+async fn a_scenario_refuses_the_next_sign_in_project_and_issue_reads_once() {
+    let (fake, app) = app();
+    for spec in [
+        "myself-refused=403",
+        "myself-refused=404",
+        "projects-refused=503",
+        "issue-read-refused=CASE-1:500",
+    ] {
+        scenario::apply(&fake, spec).unwrap();
+    }
+    for (uri, answers) in [
+        ("/rest/api/3/myself", vec![403, 404, 200]),
+        (
+            "/rest/api/3/project/search?startAt=0&maxResults=100&orderBy=name",
+            vec![503, 200],
+        ),
+        ("/rest/api/3/issue/CASE-1", vec![500, 200]),
+    ] {
+        for answer in answers {
+            let (status, _) = send(&app, "GET", uri, None).await;
+            assert_eq!(status.as_u16(), answer, "{uri}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_scenario_limits_a_page_with_the_wait_it_names_as_often_as_it_says() {
+    let (fake, app) = app();
+    for spec in [
+        "open-page-waits=CASE:1:-:1",
+        "open-page-waits=CASE:1:soon:1",
+        "open-page-waits=CASE:1:600:2",
+    ] {
+        scenario::apply(&fake, spec).unwrap();
+    }
+    let asked = json!({
+        "jql": "project = \"CASE\" AND statusCategory != Done ORDER BY priority DESC, updated DESC",
+        "fields": ["summary"],
+        "maxResults": 100
+    });
+    for wait in [None, Some("soon"), Some("600"), Some("600")] {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/rest/api/3/search/jql")
+            .header(header::AUTHORIZATION, basic("fake-jira-token"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(asked.to_string()))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        let header = response.headers().get(header::RETRY_AFTER);
+        assert_eq!(header.map(|held| held.to_str().unwrap()), wait);
+    }
+    let (status, _) = send(&app, "POST", "/rest/api/3/search/jql", Some(asked)).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn refused_writes_over_http() {
     let (fake, app) = app();
     fake.refuse_writes(503);

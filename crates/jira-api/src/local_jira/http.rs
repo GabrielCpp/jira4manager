@@ -1,7 +1,7 @@
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
-use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -42,7 +42,13 @@ fn authorised(headers: &HeaderMap) -> bool {
 fn reply(outcome: Outcome) -> Response {
     let (status, body, retry_after) = match outcome {
         Ok(answer) => (answer.status, answer.body, None),
-        Err(refusal) => (refusal.status, refusal.body, refusal.retry_after),
+        Err(refusal) => {
+            let wait = refusal
+                .retry_after
+                .map(|seconds| seconds.to_string())
+                .or(refusal.wait_text);
+            (refusal.status, refusal.body, wait)
+        }
     };
     let code = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut response = if body.is_null() {
@@ -55,10 +61,8 @@ fn reply(outcome: Outcome) -> Response {
         )
             .into_response()
     };
-    if let Some(seconds) = retry_after {
-        response
-            .headers_mut()
-            .insert(header::RETRY_AFTER, seconds.into());
+    if let Some(wait) = retry_after.and_then(|text| HeaderValue::from_str(&text).ok()) {
+        response.headers_mut().insert(header::RETRY_AFTER, wait);
     }
     response
 }

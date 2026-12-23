@@ -4825,6 +4825,10 @@ fn a_scenario_that_names_an_unknown_board_or_project_is_rejected() {
         ("sprints-refused=Nowhere:500", "no board"),
         ("configuration-refused=CASE board:200", "bad status"),
         ("updated-ago=CASE-1:old", "bad seconds"),
+        ("myself-refused=200", "bad status"),
+        ("projects-refused", "needs"),
+        ("open-page-waits=CASE:2:-", "needs"),
+        ("issue-read-refused=NOPE-1:500", "NOPE-1"),
     ] {
         let error = scenario::apply(&fake, spec).unwrap_err();
         assert!(error.contains(needle), "{spec}: {error}");

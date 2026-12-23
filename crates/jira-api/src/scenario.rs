@@ -11,6 +11,7 @@ use crate::world::{
     generated_project, plain_document,
 };
 
+mod refusals;
 mod sprints;
 
 const NAMES: &str = "open-issues=<count>, projects=<count>, browses-nothing, \
@@ -40,6 +41,8 @@ section-filter-refused=<project>:<section>:<word>:<message>, section-filter-limi
 filter-read-fails=<board>, \
 sprint=<id>:<name>:<active|future|closed>:<start day or ->:<end day or ->:<goal or ->, in-sprint=<issue>:<sprint id>, \
 no-board=<project>, sprints-refused=<board>:<status>, configuration-refused=<board>:<status>, \
+myself-refused=<status>, projects-refused=<status>, issue-read-refused=<issue>:<status>, \
+open-page-waits=<project>:<page>:<seconds, text or ->:<times>, \
 updated-ago=<issue>:<seconds>, assigned=<issue>:<person>, \
 large-epic=<project>:<summary>:<children>:<done in the first 1000>:<done in all>, \
 phantom-type=<project>:<type>, filter-failed=<project>:<type>, filter-limited=<project>:<type>, \
@@ -3312,6 +3315,15 @@ fn records_of(fake: &FakeJira, name: &str) {
     }
 }
 
+const PICKER_SETTINGS: [&str; 6] = [
+    "picker-values",
+    "phantom-epic",
+    "epics-read-fail",
+    "labels-read-fail",
+    "priorities-read-fail",
+    "statuses-read-fail",
+];
+
 pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
     let (name, arg) = spec
         .split_once('=')
@@ -3362,6 +3374,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "board-unreadable" | "backlog-400" | "backlog-fail" => board_setting(fake, name, arg)?,
         "move-limited" | "move-fail" => move_setting(fake, name, arg)?,
         _ if ISSUE_SETTINGS.contains(&name) => issue_setting(fake, name, arg)?,
+        _ if refusals::SETTINGS.contains(&name) => refusals::apply(fake, name, arg)?,
         _ if sprints::SETTINGS.contains(&name) => sprints::apply(fake, name, arg)?,
         "palette-search-fail" => palette_search_fail(fake, name, arg)?,
         "large-project" => large_setting(fake, name, arg)?,
@@ -3376,12 +3389,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "assignable-people" | "phantom-person" | "people-page-fail" => {
             people_setting(fake, name, arg)?;
         }
-        "picker-values"
-        | "phantom-epic"
-        | "epics-read-fail"
-        | "labels-read-fail"
-        | "priorities-read-fail"
-        | "statuses-read-fail" => picker_setting(fake, name, arg)?,
+        _ if PICKER_SETTINGS.contains(&name) => picker_setting(fake, name, arg)?,
         "board-list-fails" => board_list_fails(fake, project(fake, name, arg)?, true),
         "project-without-open-issues" => {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;
