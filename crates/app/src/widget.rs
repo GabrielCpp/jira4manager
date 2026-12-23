@@ -882,6 +882,7 @@ pub struct Row {
     expanded: Option<bool>,
     handler: Option<Handler>,
     tab_stop: bool,
+    press_focus: Option<FocusHandle>,
 }
 
 fn focusable(id: &str, label: &str, role: Role) -> Row {
@@ -898,6 +899,7 @@ fn focusable(id: &str, label: &str, role: Role) -> Row {
         expanded: None,
         handler: None,
         tab_stop: true,
+        press_focus: None,
     }
 }
 
@@ -984,6 +986,7 @@ impl Row {
 
     #[must_use]
     pub fn press_focuses(mut self, holder: &FocusHandle) -> Self {
+        self.press_focus = Some(holder.clone());
         let holder = holder.clone();
         self.base = self.base.on_any_mouse_down(move |_, window, cx| {
             window.prevent_default();
@@ -1026,7 +1029,13 @@ impl RenderOnce for Row {
             .when(self.selected, |this| this.bg(tint))
             .when(self.selected && is_row, |this| this.child(mark_bar(cx)))
             .when_some(self.handler, |this, handler| {
+                let assistive = Rc::clone(&handler);
+                let holder = self.press_focus.unwrap_or(focus);
                 this.on_click(move |_, window, app| handler(window, app))
+                    .on_a11y_action(AccessibleAction::Click, move |_, window, app| {
+                        window.focus(&holder, app);
+                        assistive(window, app);
+                    })
             })
     }
 }
