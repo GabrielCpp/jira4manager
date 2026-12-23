@@ -1580,6 +1580,22 @@ async fn a_card_refusal_turns_away_one_call_about_its_issue_and_leaves_the_issue
     assert_eq!(told[1], (200, 503, true, 204));
 }
 
+#[tokio::test]
+async fn an_edit_refusal_turns_away_one_edit_of_its_issue_before_the_refusal_of_every_write() {
+    let (fake, app) = app();
+    scenario::apply(&fake, "issue-edit-refused=CASE-1:429").unwrap();
+    fake.refuse_writes(500);
+    let edit = json!({"fields": {"summary": "Never kept"}});
+    let issue = "/rest/api/3/issue/CASE-1";
+
+    let (first, _) = send(&app, "PUT", issue, Some(edit.clone())).await;
+    let (second, _) = send(&app, "PUT", issue, Some(edit)).await;
+    let (_, read) = send(&app, "GET", issue, None).await;
+
+    assert_eq!((first.as_u16(), second.as_u16()), (429, 500));
+    assert_ne!(read["fields"]["summary"], "Never kept");
+}
+
 #[test]
 fn the_lookup_delay_scenario_names_what_it_needs() {
     let fake = FakeJira::mockup_world();
@@ -1592,6 +1608,7 @@ fn the_lookup_delay_scenario_names_what_it_needs() {
         ("card-read-delay=CASE-1:soon", "needs a number"),
         ("card-move-refused=CASE-9999:503", "no issue CASE-9999"),
         ("card-offer-refused=CASE-1:200", "bad status 200"),
+        ("issue-edit-refused=CASE-1:200", "bad status 200"),
     ] {
         let error = scenario::apply(&fake, spec).unwrap_err();
         assert!(error.contains(needle), "{spec}: {error}");

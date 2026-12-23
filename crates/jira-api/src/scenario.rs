@@ -25,6 +25,7 @@ move-limited=<destination>, move-fail=<destination>, \
 comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>, \
 card-move-delay=<issue>:<millis>, card-read-delay=<issue>:<millis>, \
 card-move-refused=<issue>:<status>, card-offer-refused=<issue>:<status>, \
+issue-edit-refused=<issue>:<status>, \
 large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], large-picks=<project>, whole-project=<project>, \
 <group>-page-fail=<project>:<page>, <group>-limited=<project>:<seconds>, <group>-delay=<project>:<millis>, \
 <group>-first-delay=<project>:<millis>, <group>-page-<signed-out|limited|empty|unreadable>=<project>:<page>, \
@@ -3239,7 +3240,7 @@ fn status_code(name: &str, value: u64) -> Result<u16, String> {
         .ok_or_else(|| format!("{name}: bad status {value}"))
 }
 
-const ISSUE_SETTINGS: [&str; 8] = [
+const ISSUE_SETTINGS: [&str; 9] = [
     "comments",
     "comments-refused",
     "comments-delay",
@@ -3248,6 +3249,7 @@ const ISSUE_SETTINGS: [&str; 8] = [
     "card-read-delay",
     "card-move-refused",
     "card-offer-refused",
+    "issue-edit-refused",
 ];
 
 fn issue_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
@@ -3258,6 +3260,9 @@ fn issue_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), S
         }
         "card-offer-refused" => {
             fake.refuse_next_on(Call::Transitions, key, status_code(name, value)?);
+        }
+        "issue-edit-refused" => {
+            fake.refuse_next_on(Call::EditIssue, key, status_code(name, value)?);
         }
         "comments-refused" => {
             fake.refuse_next_on(Call::IssueComments, key, status_code(name, value)?);
