@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use accesskit::Live;
 use async_channel::Receiver;
 use gpui::{Modifiers, Pixels, Point, Role, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use j4m_app::a11y::{Node, query};
@@ -319,6 +320,7 @@ pub fn board_content(nodes: &[Node]) -> Vec<String> {
 pub fn assert_loading(ui: &mut Ui<'_>) {
     assert_eq!(board_content(&ui.nodes()), ["board-skeleton"]);
     assert_eq!(ui.node("board-skeleton").role, Role::Status);
+    assert_eq!(ui.node("board-skeleton").live, Some(Live::Polite));
     assert_eq!(ui.label("board-skeleton"), copy::BOARD_LOADING);
     assert_eq!(ui.label("refresh-status"), copy::SYNC_REFRESHING);
 }

@@ -29,7 +29,7 @@ use crate::views::value_pills::LabelPress;
 use crate::views::windowed::{self, Items};
 use crate::widget::{
     accent_color, avatar, drag_preview, note, pressable, quiet_line, region, region_of,
-    saving_mark, tally,
+    saving_mark, spoken, tally,
 };
 
 pub const REGION_ID: &str = "board";
@@ -365,11 +365,14 @@ fn skeleton(cx: &App) -> impl IntoElement {
             .child(div().w(px(90.)).h(px(12.)).rounded_sm().bg(muted))
             .children((0..SKELETON_CARDS).map(|_| div().h(px(72.)).w_full().rounded_md().bg(muted)))
     };
-    region("board-skeleton", copy::BOARD_LOADING, Role::Status)
-        .flex()
-        .gap_3()
-        .overflow_hidden()
-        .children((0..SKELETON_COLUMNS).map(|_| column()))
+    spoken(
+        region("board-skeleton", copy::BOARD_LOADING, Role::Status),
+        "board-skeleton",
+    )
+    .flex()
+    .gap_3()
+    .overflow_hidden()
+    .children((0..SKELETON_COLUMNS).map(|_| column()))
 }
 
 fn columns_row(

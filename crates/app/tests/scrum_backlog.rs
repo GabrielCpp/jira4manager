@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use accesskit::Live;
 use gpui::{Role, TestAppContext};
 use j4m_app::strings;
 use j4m_core::copy;
@@ -82,6 +83,7 @@ fn assert_backlog_loading(ui: &mut Ui<'_>) {
         (skeleton.role, skeleton.label.as_str()),
         (Role::Status, "Loading the backlog")
     );
+    assert_eq!(skeleton.live, Some(Live::Polite));
     assert_eq!(ui.label("refresh-status"), copy::SYNC_REFRESHING);
     none(section_heads(ui));
     none(ui.find("backlog-note"));

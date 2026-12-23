@@ -36,7 +36,9 @@ use crate::views::selection;
 use crate::views::send;
 use crate::views::value_pills::{LabelPress, Pending};
 use crate::views::windowed::{self, Items};
-use crate::widget::{Row, chip, drag_preview, header, mark_bar, note, quiet_line, region, tally};
+use crate::widget::{
+    Row, chip, drag_preview, header, mark_bar, note, quiet_line, region, spoken, tally,
+};
 
 pub const REGION_ID: &str = "backlog";
 const SECTIONS_ID: &str = "backlog-sections";
@@ -1035,10 +1037,13 @@ fn skeleton(cx: &App) -> impl IntoElement {
             .child(bar(220., 14.))
             .children((0..SKELETON_ROWS).map(|_| bar(0., 28.).w_full()))
     };
-    region("backlog-skeleton", copy::BACKLOG_LOADING, Role::Status)
-        .flex()
-        .flex_col()
-        .gap_4()
-        .overflow_hidden()
-        .children((0..SKELETON_SECTIONS).map(|_| section()))
+    spoken(
+        region("backlog-skeleton", copy::BACKLOG_LOADING, Role::Status),
+        "backlog-skeleton",
+    )
+    .flex()
+    .flex_col()
+    .gap_4()
+    .overflow_hidden()
+    .children((0..SKELETON_SECTIONS).map(|_| section()))
 }
