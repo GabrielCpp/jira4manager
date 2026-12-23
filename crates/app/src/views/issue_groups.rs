@@ -92,6 +92,7 @@ impl<R> Entry<R> {
                 id: head.id.clone(),
                 label: header_label(head),
                 description: None,
+                selected: None,
             },
             Self::Row(item) => row(item),
         }

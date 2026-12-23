@@ -117,6 +117,7 @@ fn node_of(entry: &Entry) -> Option<UndrawnNode> {
         id: format!("issue-{}", row.key),
         label: issue_groups::row_label(row, false),
         description: Some(row.summary.clone()),
+        selected: Some(row.selected),
     }))
 }
 
@@ -376,10 +377,28 @@ mod tests {
                 id: "issue-A-1".to_owned(),
                 label: "A-1 summary of A-1 To Do".to_owned(),
                 description: Some("summary of A-1".to_owned()),
+                selected: Some(false),
             }
         );
         assert_eq!(above[0].role, Role::Label);
         assert_eq!(above[0].label, "In Progress, 2 issues, expanded");
+    }
+
+    #[test]
+    fn a_selected_row_out_of_view_is_told_selected() {
+        let mut all = entries_of(&["A-1", "A-2"]);
+        for entry in &mut all {
+            if let Entry::Group(group) = entry
+                && let GroupEntry::Row(row) = group.as_mut()
+            {
+                row.selected = row.key == "A-2";
+            }
+        }
+
+        let (above, _) = undrawn::split(&nodes(&all), |_| false);
+
+        let told: Vec<_> = above.iter().map(|node| node.selected).collect();
+        assert_eq!(told, [None, Some(false), Some(true)]);
     }
 
     #[test]

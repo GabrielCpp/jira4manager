@@ -148,6 +148,7 @@ fn node_of(entry: &Entry) -> Option<UndrawnNode> {
         id: row_id(&row.key),
         label: row_label(row),
         description: Some(progress_bar::name_of(&row.progress).0),
+        selected: Some(row.selected),
     }))
 }
 

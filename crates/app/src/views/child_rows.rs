@@ -50,6 +50,7 @@ pub fn gap_nodes(rows: &[ChildRowView]) -> Vec<Option<UndrawnNode>> {
                 id: format!("{ROW_PREFIX}{}", row.key),
                 label: copy::open_child_label(&row.key),
                 description: Some(row.summary.clone()),
+                selected: Some(false),
             })
         })
         .collect()
@@ -326,6 +327,7 @@ mod tests {
                 id: "epic-child-CASE-9".to_owned(),
                 label: copy::open_child_label("CASE-9"),
                 description: Some("Map the channels".to_owned()),
+                selected: Some(false),
             })]
         );
     }

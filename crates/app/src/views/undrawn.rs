@@ -8,6 +8,7 @@ pub struct UndrawnNode {
     pub id: String,
     pub label: String,
     pub description: Option<String>,
+    pub selected: Option<bool>,
 }
 
 impl UndrawnNode {
@@ -20,6 +21,9 @@ impl UndrawnNode {
         node.set_label(self.label);
         if let Some(description) = self.description {
             node.set_description(description);
+        }
+        if let Some(selected) = self.selected {
+            node.set_selected(selected);
         }
         node
     }
@@ -81,6 +85,7 @@ mod tests {
             id: "group-done".to_owned(),
             label: "Done, 100+ epics, expanded".to_owned(),
             description: None,
+            selected: None,
         }
         .exposed()
     }
@@ -99,5 +104,24 @@ mod tests {
 
         assert_eq!(row.label(), Some("Done, 100+ epics, expanded"));
         assert_eq!(row.value(), None);
+    }
+
+    #[test]
+    fn a_row_out_of_view_says_whether_it_is_selected_and_a_heading_does_not() {
+        let told = |selected| {
+            UndrawnNode {
+                role: Role::ListItem,
+                id: "issue-CASE-1".to_owned(),
+                label: "CASE-1 Open issue 1 To Do".to_owned(),
+                description: None,
+                selected,
+            }
+            .exposed()
+            .is_selected()
+        };
+
+        assert_eq!(told(Some(true)), Some(true));
+        assert_eq!(told(Some(false)), Some(false));
+        assert_eq!(told(None), None);
     }
 }
