@@ -135,6 +135,31 @@ async fn projects_page_with_start_at() {
 }
 
 #[tokio::test]
+async fn a_project_can_withhold_its_epic_type_or_its_standard_types() {
+    let (fake, app) = app();
+    scenario::apply(&fake, "no-epic-type=CASE").unwrap();
+    scenario::apply(&fake, "no-standard-type=OPS").unwrap();
+    let mut offered = Vec::new();
+    for project in ["CASE", "OPS"] {
+        let uri = format!("/rest/api/3/issue/createmeta/{project}/issuetypes");
+        let (_, types) = send(&app, "GET", &uri, None).await;
+        let names: Vec<String> = types["issueTypes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|kind| kind["name"].as_str().unwrap().to_owned())
+            .collect();
+        offered.push(names);
+    }
+
+    assert!(offered[0].contains(&"Task".to_owned()));
+    assert!(!offered[0].contains(&"Epic".to_owned()));
+    assert_eq!(offered[1], ["Epic"]);
+    let error = scenario::apply(&fake, "no-epic-type=NONE").unwrap_err();
+    assert!(error.contains("NONE"), "{error}");
+}
+
+#[tokio::test]
 async fn createmeta_lists_types_and_fields() {
     let (_, app) = app();
     let (status, types) = send(

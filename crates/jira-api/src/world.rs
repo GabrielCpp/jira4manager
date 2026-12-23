@@ -1308,6 +1308,7 @@ struct TypeQuirks {
     level_one_name: Option<String>,
     unlevelled: bool,
     withheld_level_one: bool,
+    withheld_standard: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -2320,6 +2321,7 @@ impl World {
             .types()
             .filter(|(_, level)| *level >= 0 || self.subtasks)
             .filter(|(_, level)| *level != 1 || !quirks.is_some_and(|q| q.withheld_level_one))
+            .filter(|(_, level)| *level != 0 || !quirks.is_some_and(|q| q.withheld_standard))
             .map(|(name, _)| {
                 let mut value = self.type_value(def, name);
                 if quirks.is_some_and(|q| q.unlevelled)
@@ -2378,6 +2380,10 @@ impl World {
 
     pub fn withhold_level_one(&mut self, project: &str) {
         self.quirks(project).withheld_level_one = true;
+    }
+
+    pub fn withhold_standard(&mut self, project: &str) {
+        self.quirks(project).withheld_standard = true;
     }
 
     pub fn project_issue_types(&self, id: Option<&str>) -> Outcome {

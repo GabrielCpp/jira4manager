@@ -43,7 +43,7 @@ no-board=<project>, sprints-refused=<board>:<status>, configuration-refused=<boa
 updated-ago=<issue>:<seconds>, assigned=<issue>:<person>, \
 large-epic=<project>:<summary>:<children>:<done in the first 1000>:<done in all>, \
 phantom-type=<project>:<type>, filter-failed=<project>:<type>, filter-limited=<project>:<type>, \
-empty-type=<project>:<type>, assignable-people=<project>:<others>:<page>, \
+empty-type=<project>:<type>, no-epic-type=<project>, no-standard-type=<project>, assignable-people=<project>:<others>:<page>, \
 phantom-person=<project>:<name>, people-page-fail=<project>:<page>, \
 picker-values=<project>, phantom-epic=<project>:<name>, \
 epics-read-fail=<project>:<times>, labels-read-fail=<project>:<times>, \
@@ -2604,6 +2604,10 @@ pub fn no_epic_type(fake: &FakeJira, project: &str) {
     fake.with_world(|world| world.withhold_level_one(project));
 }
 
+pub fn no_standard_type(fake: &FakeJira, project: &str) {
+    fake.with_world(|world| world.withhold_standard(project));
+}
+
 pub fn unlevelled_types(fake: &FakeJira, project: &str) {
     fake.with_world(|world| world.unlevel_creatable(project));
 }
@@ -3381,6 +3385,8 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;
             with_no_open_issues_in(fake, key);
         }
+        "no-epic-type" => no_epic_type(fake, project(fake, name, arg)?),
+        "no-standard-type" => no_standard_type(fake, project(fake, name, arg)?),
         "subtask" => with_subtask(fake, project(fake, name, arg)?),
         "epic" => with_epic(fake, project(fake, name, arg)?),
         "done-issue" => with_done_issue(fake, project(fake, name, arg)?),
