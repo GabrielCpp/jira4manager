@@ -3462,6 +3462,20 @@ fn project_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(),
     Ok(())
 }
 
+fn world_setting(fake: &FakeJira, name: &str) {
+    match name {
+        "browses-nothing" => browses_nothing(fake),
+        "create-answer-lost" => fake.lose_next(Call::CreateIssue),
+        "multi-mix" => {
+            let _ = multi_mix(fake);
+        }
+        "sprint-unmapped" => {
+            let _ = sprint_unmapped(fake);
+        }
+        _ => multi_no_sprint(fake),
+    }
+}
+
 pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
     let (name, arg) = spec
         .split_once('=')
@@ -3469,14 +3483,6 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
     match name {
         "open-issues" => with_open_issues(fake, "CASE", number(name, arg)?),
         "projects" => with_projects(fake, number(name, arg)?),
-        "browses-nothing" => {
-            bare(name, arg)?;
-            browses_nothing(fake);
-        }
-        "create-answer-lost" => {
-            bare(name, arg)?;
-            fake.lose_next(Call::CreateIssue);
-        }
         "issue-field" => issue_field(fake, name, arg)?,
         "many-labels" => many_labels(fake, name, arg)?,
         "create-people" | "epic-create" | "child-create" | "epic-edit" | "attach" | "remove" => {
@@ -3507,17 +3513,10 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
             }
         }
         "board-filter" | "kanban-filter" | "filter-cap" => filter_setting(fake, name, arg)?,
-        "multi-mix" => {
+        "browses-nothing" | "create-answer-lost" | "multi-mix" | "sprint-unmapped"
+        | "multi-no-sprint" => {
             bare(name, arg)?;
-            let _ = multi_mix(fake);
-        }
-        "sprint-unmapped" => {
-            bare(name, arg)?;
-            let _ = sprint_unmapped(fake);
-        }
-        "multi-no-sprint" => {
-            bare(name, arg)?;
-            multi_no_sprint(fake);
+            world_setting(fake, name);
         }
         "board-unreadable" | "backlog-400" | "backlog-fail" => board_setting(fake, name, arg)?,
         "move-limited" | "move-fail" => move_setting(fake, name, arg)?,
