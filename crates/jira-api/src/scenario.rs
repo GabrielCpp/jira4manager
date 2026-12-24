@@ -27,7 +27,7 @@ omega, closed-route=<project>:<from>:<to>, required-pair-screen=<project>, block
 move-limited=<destination>, move-fail=<destination>, \
 comments=<issue>:<count>, comment-mix=<issue>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>, \
 card-move-delay=<issue>:<millis>, card-read-delay=<issue>:<millis>, \
-card-offer-delay=<issue>:<millis>, sprint-move-delay=<issue>:<millis>, \
+sprint-move-delay=<issue>:<millis>, \
 issue-field=<issue>:<field>[!], many-labels=<count>:<page>, \
 card-move-refused=<issue>:<status>, card-offer-refused=<issue>:<status>, \
 issue-edit-refused=<issue>:<status>, sprint-move-refused=<issue>:<status>, create-answer-lost, \
@@ -3355,14 +3355,13 @@ fn status_code(name: &str, value: u64) -> Result<u16, String> {
         .ok_or_else(|| format!("{name}: bad status {value}"))
 }
 
-const ISSUE_SETTINGS: [&str; 12] = [
+const ISSUE_SETTINGS: [&str; 11] = [
     "comments",
     "comments-refused",
     "comments-delay",
     "lookup-delay",
     "card-move-delay",
     "card-read-delay",
-    "card-offer-delay",
     "sprint-move-delay",
     "card-move-refused",
     "card-offer-refused",
@@ -3394,7 +3393,6 @@ fn issue_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), S
                 "comments-delay" => Call::IssueComments,
                 "card-move-delay" => Call::RunTransition,
                 "card-read-delay" => Call::ReadStatus,
-                "card-offer-delay" => Call::Transitions,
                 "sprint-move-delay" => Call::MoveToSprint,
                 _ => Call::ReadRow,
             };

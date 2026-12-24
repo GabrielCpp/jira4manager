@@ -1805,33 +1805,24 @@ async fn a_card_delay_holds_the_move_or_the_read_of_its_issue_and_not_the_other_
 }
 
 #[tokio::test]
-async fn an_offer_delay_and_a_sprint_move_delay_hold_one_issue_alone() {
+async fn a_sprint_move_delay_holds_one_issue_alone() {
     let held = std::time::Duration::from_millis(300);
     let (fake, app) = app();
-    for setting in [
-        "card-offer-delay=CASE-1:300",
-        "sprint-move-delay=CASE-1:300",
-    ] {
-        scenario::apply(&fake, setting).unwrap();
-    }
+    scenario::apply(&fake, "sprint-move-delay=CASE-1:300").unwrap();
 
     let mut waited = Vec::new();
     for key in ["CASE-1", "CASE-2"] {
         let started = std::time::Instant::now();
-        let offers = format!("/rest/api/3/issue/{key}/transitions");
-        let (offered, _) = send(&app, "GET", &offers, None).await;
-        let offer_waited = started.elapsed() >= held;
-        let started = std::time::Instant::now();
         let route = "/rest/agile/1.0/sprint/16/issue";
         let (moved, _) = send(&app, "POST", route, Some(json!({"issues": [key]}))).await;
-        waited.push((offered, offer_waited, moved, started.elapsed() >= held));
+        waited.push((moved, started.elapsed() >= held));
     }
 
     assert_eq!(
         waited,
         [
-            (StatusCode::OK, true, StatusCode::NO_CONTENT, true),
-            (StatusCode::OK, false, StatusCode::NO_CONTENT, false),
+            (StatusCode::NO_CONTENT, true),
+            (StatusCode::NO_CONTENT, false),
         ]
     );
 }
