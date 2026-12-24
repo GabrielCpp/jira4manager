@@ -681,7 +681,6 @@ impl FakeJira {
                 })
                 .map(|at| state.failures.remove(at).error);
             let lost = call
-                .filter(|_| failures)
                 .and_then(|c| state.lost.iter().position(|held| *held == c))
                 .map(|at| state.lost.remove(at))
                 .is_some();
@@ -790,9 +789,11 @@ impl FakeJira {
         logged.answered();
         match admission {
             Admission::Refuse(status) => Err(refusal_for(status)),
-            Admission::Fail(_) | Admission::Go | Admission::Lose | Admission::Ignore => {
-                op(&mut self.lock().world)
+            Admission::Lose => {
+                drop(op(&mut self.lock().world));
+                std::future::pending().await
             }
+            Admission::Fail(_) | Admission::Go | Admission::Ignore => op(&mut self.lock().world),
         }
     }
 

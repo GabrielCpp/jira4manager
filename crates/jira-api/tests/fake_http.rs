@@ -3,6 +3,8 @@
 
 mod support;
 
+use std::time::Duration;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -1828,6 +1830,31 @@ async fn a_sprint_move_refusal_turns_away_one_move_of_its_issue_alone() {
     );
 }
 
+#[tokio::test]
+async fn a_lost_create_answer_leaves_the_issue_made_and_the_next_create_answered() {
+    let (fake, app) = app();
+    scenario::apply(&fake, "create-answer-lost").unwrap();
+    let made = fake.with_world(|world| world.issues.len());
+    let route = "/rest/api/3/issue";
+    let create = json!({"fields": {
+        "project": {"key": "CASE"},
+        "issuetype": {"name": "Task"},
+        "summary": "Made without a word",
+    }});
+
+    let lost = tokio::time::timeout(
+        Duration::from_millis(200),
+        send(&app, "POST", route, Some(create.clone())),
+    )
+    .await;
+    let after = fake.with_world(|world| world.issues.len());
+    let (second, answer) = send(&app, "POST", route, Some(create)).await;
+
+    assert!(lost.is_err());
+    assert_eq!(after, made + 1);
+    assert_eq!(second.as_u16(), 201, "{answer}");
+}
+
 #[test]
 fn the_lookup_delay_scenario_names_what_it_needs() {
     let fake = FakeJira::mockup_world();
@@ -1842,6 +1869,7 @@ fn the_lookup_delay_scenario_names_what_it_needs() {
         ("card-offer-refused=CASE-1:200", "bad status 200"),
         ("issue-edit-refused=CASE-1:200", "bad status 200"),
         ("sprint-move-refused=CASE-1:200", "bad status 200"),
+        ("create-answer-lost=CASE", "takes no argument"),
     ] {
         let error = scenario::apply(&fake, spec).unwrap_err();
         assert!(error.contains(needle), "{spec}: {error}");

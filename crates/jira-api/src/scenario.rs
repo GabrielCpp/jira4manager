@@ -28,7 +28,7 @@ move-limited=<destination>, move-fail=<destination>, \
 comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>, \
 card-move-delay=<issue>:<millis>, card-read-delay=<issue>:<millis>, \
 card-move-refused=<issue>:<status>, card-offer-refused=<issue>:<status>, \
-issue-edit-refused=<issue>:<status>, sprint-move-refused=<issue>:<status>, \
+issue-edit-refused=<issue>:<status>, sprint-move-refused=<issue>:<status>, create-answer-lost, \
 large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], large-picks=<project>, whole-project=<project>, \
 <group>-page-fail=<project>:<page>, <group>-limited=<project>:<seconds>, <group>-delay=<project>:<millis>, \
 <group>-first-delay=<project>:<millis>, <group>-page-<signed-out|limited|empty|unreadable>=<project>:<page>, \
@@ -3366,6 +3366,10 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "browses-nothing" => {
             bare(name, arg)?;
             browses_nothing(fake);
+        }
+        "create-answer-lost" => {
+            bare(name, arg)?;
+            fake.lose_next(Call::CreateIssue);
         }
         "create-people" | "epic-create" | "child-create" | "epic-edit" | "attach" | "remove" => {
             bare(name, arg)?;
