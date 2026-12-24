@@ -124,5 +124,5 @@ fn a_failed_page_says_nothing_while_the_list_it_belongs_to_is_read_again() {
     select(&mut model, "A");
 
     assert_eq!(keys(&model), ["A-1"]);
-    assert!(ends(&model).is_empty());
+    assert_eq!(ends(&model), []);
 }
