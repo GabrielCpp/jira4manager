@@ -1805,6 +1805,29 @@ async fn an_edit_refusal_turns_away_one_edit_of_its_issue_before_the_refusal_of_
     assert_ne!(read["fields"]["summary"], "Never kept");
 }
 
+#[tokio::test]
+async fn a_sprint_move_refusal_turns_away_one_move_of_its_issue_alone() {
+    let (fake, app) = app();
+    scenario::apply(&fake, "sprint-move-refused=CASE-2:500").unwrap();
+    let route = "/rest/agile/1.0/sprint/16/issue";
+    let one = json!({"issues": ["CASE-2"]});
+
+    let (together, _) = send(
+        &app,
+        "POST",
+        route,
+        Some(json!({"issues": ["CASE-1", "CASE-2"]})),
+    )
+    .await;
+    let (alone, _) = send(&app, "POST", route, Some(one.clone())).await;
+    let (again, _) = send(&app, "POST", route, Some(one)).await;
+
+    assert_eq!(
+        (together.as_u16(), alone.as_u16(), again.as_u16()),
+        (204, 500, 204)
+    );
+}
+
 #[test]
 fn the_lookup_delay_scenario_names_what_it_needs() {
     let fake = FakeJira::mockup_world();
@@ -1818,6 +1841,7 @@ fn the_lookup_delay_scenario_names_what_it_needs() {
         ("card-move-refused=CASE-9999:503", "no issue CASE-9999"),
         ("card-offer-refused=CASE-1:200", "bad status 200"),
         ("issue-edit-refused=CASE-1:200", "bad status 200"),
+        ("sprint-move-refused=CASE-1:200", "bad status 200"),
     ] {
         let error = scenario::apply(&fake, spec).unwrap_err();
         assert!(error.contains(needle), "{spec}: {error}");
