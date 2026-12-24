@@ -98,6 +98,32 @@ Layers 4 and 5 prove the views in a test harness. Layer 6 starts the real binary
 | `comments-delay=<issue>:<millis>` | Every comment read of the issue waits `<millis>` before it answers. |
 | `palette-search-fail=<project>:<word>` | The next Go to issue search of the project whose text holds `<word>` answers 500 with no body. It fails once and a Try again then answers. Only a search of 20 with no type clause counts, so no list is touched. |
 | `lookup-delay=<issue>:<millis>` | Every row read of the issue, which is also the Go to issue key lookup, waits `<millis>` before it answers. |
+| `card-move-delay=<issue>:<millis>` | Every transition of the issue waits `<millis>` before it answers. |
+| `card-read-delay=<issue>:<millis>` | Every status read of the issue waits `<millis>` before it answers. |
+| `offers-delay=<issue>:<millis>` | Every read of the transitions of the issue waits `<millis>` before it answers. |
+| `issue-read-delay=<issue>:<millis>` | Every read of all the fields of the issue waits `<millis>` before it answers. |
+| `issue-read-refused=<issue>:<status>` | The next read of all the fields of the issue answers `<status>`, from 400 to 599. |
+| `issue-edit-delay=<issue>:<millis>` | Every edit of the issue waits `<millis>` before it answers. |
+| `issue-edit-refused=<issue>:<status>` | The next edit of the issue answers `<status>`, from 400 to 599. |
+| `edit-keeps-date=<issue>` | An edit of the issue leaves its updated date as it was. |
+| `updated-ago=<issue>:<seconds>` | The issue was last updated `<seconds>` before now, by the real clock. |
+| `assigned=<issue>:<person>` | Assigns the issue to the person with that display name. |
+| `myself-refused=<status>` | The next read of the signed-in account answers `<status>`, from 400 to 599. |
+| `projects-refused=<status>` | The next read of the projects answers `<status>`, from 400 to 599. |
+| `projects-delay=<millis>` | Every read of the projects waits `<millis>` before it answers. |
+| `no-board=<project>` | The project has no board. |
+| `sprint=<id>:<name>:<state>:<start>:<end>:<goal>` | States one sprint. The state is `active`, `future` or `closed`, a day is `YYYY-MM-DD`, and `-` leaves the start, the end or the goal out. |
+| `in-sprint=<issue>:<sprint id>` | Puts the issue in a sprint the world holds. |
+| `sprint-unmapped` | Leaves `CASE` with one scrum board, and adds one issue to Sprint 14 in a status no column of the board holds. |
+| `sprints-refused=<board>:<status>` | The next read of the sprints of the board answers `<status>`, from 400 to 599. |
+| `configuration-refused=<board>:<status>` | The next read of the configuration of the board answers `<status>`, from 400 to 599. |
+| `needs-description=<project>:<type>` | The edit metadata of an issue of that type marks the description as required. |
+| `no-epic-type=<project>` | The create metadata of the project offers no epic type. |
+| `no-standard-type=<project>` | The create metadata of the project offers no standard type. |
+| `<group>-first-delay=<project>:<millis>` | The first read of the first page of the group waits `<millis>`. The group is `open`, `done`, `open-epics`, `done-epics` or `children`. |
+| `<group>-page-<answer>=<project>:<page>` | The first read of that page of the group answers wrong, and a second read is right. The answer is `signed-out` (401), `limited` (429, wait 2 seconds), `empty` (no issue and a next page) or `unreadable` (200 with a body that is no list). |
+| `open-page-waits=<project>:<page>:<wait>:<times>` | That page of the open issues answers 429 `<times>` times. `<wait>` is the text of the `Retry-After` header, and `-` leaves the header out. |
+| `open-page-ends=<project>:<page>:<end>` | That page of the open issues contradicts itself on whether more follows. With `token` it says it is the last page and still gives a next page token. With `no-token` it says more follows and gives none. |
 
 `mockup_world()` seeds three comments on `CASE-1`: a plain one that was edited, one with a table between two paragraphs, and one with a mention and inline code. The fake serves the comment read for the app. It also serves `POST` and `PUT` on `/rest/api/3/issue/{key}/comment` so the book can seed a comment. The app sends neither.
 
