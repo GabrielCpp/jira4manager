@@ -178,6 +178,48 @@ async fn a_type_can_need_a_description_on_its_edit_screen_alone() {
 }
 
 #[tokio::test]
+async fn one_issue_can_hold_a_field_its_type_lacks_or_must_fill_one() {
+    let (fake, app) = app();
+    scenario::apply(&fake, "issue-field=CASE1-1:Components").unwrap();
+    scenario::apply(&fake, "issue-field=CASE-1:Labels!").unwrap();
+    let mut read = Vec::new();
+    for (key, field) in [
+        ("CASE1-1", "components"),
+        ("CASE1-2", "components"),
+        ("CASE-1", "labels"),
+        ("CASE-2", "labels"),
+    ] {
+        let uri = format!("/rest/api/3/issue/{key}?expand=editmeta");
+        let (_, issue) = send(&app, "GET", &uri, None).await;
+        let meta = &issue["editmeta"]["fields"][field];
+        read.push((meta["required"].clone(), meta["allowedValues"].clone()));
+    }
+
+    assert_eq!(read[0], (json!(false), json!([])));
+    assert!(read[1].0.is_null());
+    assert_eq!(read[2].0, json!(true));
+    assert_eq!(read[3].0, json!(false));
+    let error = scenario::apply(&fake, "issue-field=CASE-1:Riddle").unwrap_err();
+    assert!(error.contains("Riddle"), "{error}");
+}
+
+#[tokio::test]
+async fn many_labels_come_in_pages_no_larger_than_the_fake_is_told() {
+    let (fake, app) = app();
+    scenario::apply(&fake, "many-labels=30:2").unwrap();
+
+    let (_, first) = send(&app, "GET", "/rest/api/3/label?maxResults=1000", None).await;
+    let total = first["total"].as_u64().unwrap();
+    let uri = format!("/rest/api/3/label?maxResults=1000&startAt={}", total - 2);
+    let (_, last) = send(&app, "GET", &uri, None).await;
+
+    assert!(total >= 30, "{total}");
+    assert_eq!(first["values"].as_array().unwrap().len(), 2);
+    assert_eq!(first["isLast"], json!(false));
+    assert_eq!(last["isLast"], json!(true));
+}
+
+#[tokio::test]
 async fn createmeta_lists_types_and_fields() {
     let (_, app) = app();
     let (status, types) = send(

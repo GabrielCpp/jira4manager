@@ -47,7 +47,7 @@ open-page-waits=<project>:<page>:<seconds, text or ->:<times>, open-page-ends=<p
 updated-ago=<issue>:<seconds>, assigned=<issue>:<person>, \
 large-epic=<project>:<summary>:<children>:<done in the first 1000>:<done in all>, \
 phantom-type=<project>:<type>, filter-failed=<project>:<type>, filter-limited=<project>:<type>, \
-empty-type=<project>:<type>, needs-description=<project>:<type>, no-epic-type=<project>, no-standard-type=<project>, assignable-people=<project>:<others>:<page>, \
+empty-type=<project>:<type>, needs-description=<project>:<type>, no-epic-type=<project>, no-standard-type=<project>, issue-field=<issue>:<field>[!], many-labels=<count>:<page>, assignable-people=<project>:<others>:<page>, \
 phantom-person=<project>:<name>, people-page-fail=<project>:<page>, \
 picker-values=<project>, phantom-epic=<project>:<name>, \
 epics-read-fail=<project>:<times>, labels-read-fail=<project>:<times>, \
@@ -1068,6 +1068,34 @@ fn type_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), St
         }
         Ok(())
     })
+}
+
+fn issue_field(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let text = required(name, arg)?;
+    let (key, field) = text
+        .split_once(':')
+        .ok_or_else(|| format!("{name} needs <issue>:<field>[!]"))?;
+    let (field, needed) = match field.strip_suffix('!') {
+        Some(field) => (field, true),
+        None => (field, false),
+    };
+    if fake.with_world(|world| world.put_on_screen(key, field, needed)) {
+        Ok(())
+    } else {
+        Err(format!("scenario {name}: no field {field} for issue {key}"))
+    }
+}
+
+fn many_labels(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let (count, page) = required(name, arg)?
+        .split_once(':')
+        .ok_or_else(|| format!("{name} needs <count>:<page>"))?;
+    let (count, page) = (number(name, Some(count))?, number(name, Some(page))?);
+    if page == 0 {
+        return Err(format!("{name}: a page holds at least one label"));
+    }
+    fake.with_world(|world| world.hold_many_labels(count, page));
+    Ok(())
 }
 
 pub fn board_rank(fake: &FakeJira) {
@@ -3440,6 +3468,8 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;
             with_no_open_issues_in(fake, key);
         }
+        "issue-field" => issue_field(fake, name, arg)?,
+        "many-labels" => many_labels(fake, name, arg)?,
         _ if PROJECT_SETTINGS.contains(&name) => project_setting(fake, name, arg)?,
         "closed-route" | "required-pair-screen" | "blocked-column" => workflows(fake, name, arg)?,
         "rich-description" => {

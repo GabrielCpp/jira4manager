@@ -1342,6 +1342,8 @@ pub struct World {
     pub sprints: Vec<SprintDef>,
     sprint_page: Option<usize>,
     required_on_edit: BTreeSet<(String, String, String)>,
+    required_of_issue: BTreeSet<(String, String)>,
+    many_labels: Option<(usize, usize)>,
     pub issues: Vec<IssueRec>,
     pub transition_screen: Option<Screen>,
     pub offers: BTreeMap<String, Vec<Offer>>,
@@ -1998,17 +2000,24 @@ impl World {
         Ok(())
     }
 
+    pub fn hold_many_labels(&mut self, count: usize, page: usize) {
+        self.many_labels = Some((count, page));
+    }
+
     pub fn labels(&mut self, start_at: Option<u32>, max_results: Option<u32>) -> Outcome {
         self.meet_read_fault(PickerRead::Labels, None)?;
+        let (count, page) = self.many_labels.unwrap_or((0, LABEL_PAGE));
+        let invented: Vec<String> = (1..=count).map(|at| format!("label-{at:06}")).collect();
         let mut found: Vec<&str> = self
             .issues
             .iter()
             .flat_map(|issue| issue.labels.iter().map(String::as_str))
+            .chain(invented.iter().map(String::as_str))
             .collect();
         found.sort_unstable();
         found.dedup();
         let start = clamp(start_at, 0, usize::MAX);
-        let size = clamp(max_results, LABEL_PAGE, LABEL_PAGE);
+        let size = clamp(max_results, LABEL_PAGE, page);
         ok(json!({
             "values": paged(&found, start, size),
             "startAt": start,
@@ -2165,6 +2174,35 @@ impl World {
 
     pub fn set_issue_screen(&mut self, key: &str, entries: &[&'static str]) {
         self.issue_screens.insert(key.to_owned(), entries.to_vec());
+    }
+
+    pub fn put_on_screen(&mut self, key: &str, field: &str, needed: bool) -> bool {
+        let Some(label) = KINDS.iter().find(|k| k.name == field).map(|k| k.label) else {
+            return false;
+        };
+        let Some(issue) = self.issue(key).cloned() else {
+            return false;
+        };
+        let Some(def) = self.project(&issue.project) else {
+            return false;
+        };
+        let mut entries: Vec<&'static str> = match self.issue_screens.get(key) {
+            Some(entries) => entries.clone(),
+            None => self
+                .screen_of(def, &issue.issue_type)
+                .into_iter()
+                .map(|(label, _)| label)
+                .collect(),
+        };
+        if !entries.contains(&label) {
+            entries.push(label);
+        }
+        self.issue_screens.insert(key.to_owned(), entries);
+        if needed {
+            self.required_of_issue
+                .insert((key.to_owned(), label.to_owned()));
+        }
+        true
     }
 
     pub fn set_issue_flow(&mut self, key: &str, moves: &[(&str, &str)]) {
@@ -2533,7 +2571,10 @@ impl World {
                         issue.project.clone(),
                         issue.issue_type.clone(),
                         label.to_owned(),
-                    ));
+                    ))
+                    || self
+                        .required_of_issue
+                        .contains(&(issue.key.clone(), label.to_owned()));
                 if let Some(meta) = Self::field_meta(def, label, required) {
                     fields.insert(field_id(label), Value::Object(meta));
                 }
