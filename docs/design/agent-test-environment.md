@@ -92,8 +92,11 @@ Layers 4 and 5 prove the views in a test harness. Layer 6 starts the real binary
 | `no-transitions=<issue>` | The issue offers no transition. |
 | `transition-screen[=<status>]` | Asks for a transition screen. The default status is `Done`. |
 | `comments=<issue>:<count>` | Adds `<count>` plain comments to the issue, oldest first. The fake pages them 100 at a time, as Jira does. |
+| `comment-mix=<issue>` | Adds eight comments: plain text, an edited one, a table, a panel, an image, one whose author left, one whose author has no name, and an empty one. |
 | `comments-refused=<issue>:<status>` | The next comment read of the issue answers `<status>`. |
 | `card-offer-refused=<issue>:<status>` | The next read of the transitions of the issue answers `<status>`, from 400 to 599. |
+| `sprint-move-delay=<issue>:<millis>` | Every move of the issue to a sprint waits `<millis>` before it answers. |
+| `sprint-move-refused=<issue>:<status>` | The next move of the issue to a sprint answers `<status>`, from 400 to 599. |
 | `card-move-refused=<issue>:<status>` | The next transition of the issue answers `<status>`, from 400 to 599, and the issue keeps its status. |
 | `comments-delay=<issue>:<millis>` | Every comment read of the issue waits `<millis>` before it answers. |
 | `palette-search-fail=<project>:<word>` | The next Go to issue search of the project whose text holds `<word>` answers 500 with no body. It fails once and a Try again then answers. Only a search of 20 with no type clause counts, so no list is touched. |
@@ -115,11 +118,19 @@ Layers 4 and 5 prove the views in a test harness. Layer 6 starts the real binary
 | `sprint=<id>:<name>:<state>:<start>:<end>:<goal>` | States one sprint. The state is `active`, `future` or `closed`, a day is `YYYY-MM-DD`, and `-` leaves the start, the end or the goal out. |
 | `in-sprint=<issue>:<sprint id>` | Puts the issue in a sprint the world holds. |
 | `sprint-unmapped` | Leaves `CASE` with one scrum board, and adds one issue to Sprint 14 in a status no column of the board holds. |
+| `multi-mix` | Adds five tasks to `MULTI`, each in a different place: the backlog, three statuses of its sprint, and one in progress with no sprint. |
+| `multi-no-sprint` | Closes `MULTI Sprint 1`, so the board of `MULTI` has no active sprint. |
 | `sprints-refused=<board>:<status>` | The next read of the sprints of the board answers `<status>`, from 400 to 599. |
 | `configuration-refused=<board>:<status>` | The next read of the configuration of the board answers `<status>`, from 400 to 599. |
 | `needs-description=<project>:<type>` | The edit metadata of an issue of that type marks the description as required. |
 | `no-epic-type=<project>` | The create metadata of the project offers no epic type. |
 | `no-standard-type=<project>` | The create metadata of the project offers no standard type. |
+| `create-answer-lost` | The next create makes the issue, and its answer never arrives. |
+| `issue-field=<issue>:<field>[!]` | Puts the field on the edit screen of the issue. The `!` makes it required. |
+| `many-labels=<count>:<page>` | Adds `<count>` generated labels to the site, `<page>` to a page at most. |
+| `person-bugs=<project>:<person>:<count>` | Gives `<count>` open bugs nobody holds to the person, who joins the people of the project. |
+| `person-delay=<project>:<person>:<millis>` | Every list of open issues filtered by the person waits `<millis>` before it answers. |
+| `list-filter-refused=<project>:<word>:<message>` | The next list of open issues whose search holds the word answers 400 with the message. |
 | `<group>-first-delay=<project>:<millis>` | The first read of the first page of the group waits `<millis>`. The group is `open`, `done`, `open-epics`, `done-epics` or `children`. |
 | `<group>-page-<answer>=<project>:<page>` | The first read of that page of the group answers wrong, and a second read is right. The answer is `signed-out` (401), `limited` (429, wait 2 seconds), `empty` (no issue and a next page) or `unreadable` (200 with a body that is no list). |
 | `open-page-waits=<project>:<page>:<wait>:<times>` | That page of the open issues answers 429 `<times>` times. `<wait>` is the text of the `Retry-After` header, and `-` leaves the header out. |
