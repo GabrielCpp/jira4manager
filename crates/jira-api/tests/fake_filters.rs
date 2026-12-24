@@ -9,6 +9,7 @@ use support::{
 };
 
 use jira_api::local_jira::{FakeJira, FakeSection};
+use jira_api::world::World;
 use jira_api::{
     BacklogSearch, BoardIssueQuery, IssueQuery, IssueRow, JiraApi, JiraError, PortScope,
     SectionQuery,
@@ -16,6 +17,8 @@ use jira_api::{
 
 const EPIC: &str = "Claimant portal refresh";
 const BROKEN: &str = "Jira could not run the search.";
+const MESSAGE: &str = "Jira is reindexing this project.";
+const OPEN: &str = "statusCategory != Done ORDER BY priority DESC, updated DESC";
 
 const SECTIONS: [&str; 4] = [
     "large-section=CASE:Sprint 14:2300",
@@ -338,5 +341,102 @@ fn each_setting_is_refused_by_name() {
     assert_eq!(
         FakeSection::Sprint(14),
         fake.with_world(|world| world.section_named("CASE", "Sprint 14").unwrap())
+    );
+}
+
+fn open(world: &mut World, more: &str) -> Vec<String> {
+    let ids: Vec<String> = ["Bug", "Story", "Task"]
+        .iter()
+        .map(|name| world.type_id_of("CASE", name).unwrap())
+        .collect();
+    let types = ids.join(", ");
+    world
+        .matching_keys(&format!(
+            "project = CASE AND issuetype in ({types}) {more} AND {OPEN}"
+        ))
+        .unwrap()
+}
+
+#[test]
+fn a_person_holds_as_many_open_bugs_as_asked_on_both_sides_of_the_first_thousand() {
+    let fake = site(&[
+        "large-project=CASE:4303:4400",
+        "assignable-people=CASE:3:40",
+        "person-bugs=CASE:Bob Stone:37",
+    ]);
+    fake.with_world(|world| {
+        let all = open(world, "");
+        let bobs = open(world, "AND assignee in (\"bob-stone\")");
+        let bug = world.type_id_of("CASE", "Bug").unwrap();
+
+        assert_eq!(all.len(), 4312);
+        assert_eq!(bobs.len(), 37);
+        assert!(bobs.iter().all(|key| {
+            world.type_id_of("CASE", &world.issue(key).unwrap().issue_type) == Some(bug.clone())
+        }));
+        let places: Vec<usize> = bobs
+            .iter()
+            .map(|key| all.iter().position(|held| held == key).unwrap())
+            .collect();
+        assert!(places.iter().any(|at| *at < 1_000));
+        assert!(places.iter().any(|at| *at >= 1_000));
+        let people = world.assignable_people("CASE", Some("Bob")).unwrap();
+        assert_eq!(people.body[0]["displayName"], "Bob Stone");
+    });
+}
+
+#[test]
+fn a_refused_word_meets_the_open_list_once() {
+    let fake = site(&[
+        "large-project=CASE:1200:1200",
+        &format!("list-filter-refused=CASE:invoices:{MESSAGE}"),
+    ]);
+    fake.with_world(|world| {
+        let text = |word: &str| {
+            format!("project = CASE AND statusCategory != Done AND text ~ \"{word}*\" ORDER BY priority DESC, updated DESC")
+        };
+        world.search(&text("invoice"), None, &[], None).unwrap();
+        let refused = world.search(&text("invoices"), None, &[], None).unwrap_err();
+        assert_eq!(refused.messages(), vec![MESSAGE.to_owned()]);
+        world.search(&text("invoices"), None, &[], None).unwrap();
+    });
+}
+
+#[test]
+fn a_list_narrowed_to_a_person_waits_and_no_other_does() {
+    let fake = site(&[
+        "large-project=CASE:1200:1200",
+        "assignable-people=CASE:3:40",
+        "person-bugs=CASE:Bob Stone:37",
+        "person-delay=CASE:Bob Stone:6000",
+    ]);
+    fake.with_world(|world| {
+        let mut waits = |more: &str| {
+            let list = format!("project = CASE AND {OPEN}")
+                .replace("AND statusC", &format!("{more} AND statusC"));
+            let searched = world.group_search(&list, None).unwrap();
+            world.group_delay(&searched)
+        };
+        assert_eq!(waits("AND (assignee in (\"bob-stone\"))"), Some(6_000));
+        assert_eq!(waits("AND (assignee in (\"carol-diaz\"))"), None);
+        assert_eq!(waits(""), None);
+    });
+}
+
+#[test]
+fn a_setting_that_cannot_hold_is_refused_by_name() {
+    let fake = site(&["large-project=CASE:1200:1200"]);
+    refused_by_name(
+        &fake,
+        &[
+            "person-bugs=NOPE:Bob Stone:3",
+            "person-bugs=CASE:Bob Stone",
+            "person-bugs=CASE:Bob Stone:0",
+            "person-bugs=CASE:Bob Stone:5000",
+            "person-delay=CASE:Bob Stone:6000",
+            "person-delay=CASE:Riley Chen:soon",
+            "list-filter-refused=CASE:invoices",
+            "list-filter-refused=CASE:two words:message",
+        ],
     );
 }

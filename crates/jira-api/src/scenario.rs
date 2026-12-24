@@ -53,7 +53,9 @@ phantom-person=<project>:<name>, people-page-fail=<project>:<page>, \
 picker-values=<project>, phantom-epic=<project>:<name>, \
 epics-read-fail=<project>:<times>, labels-read-fail=<project>:<times>, \
 priorities-read-fail=<project>:<times>, statuses-read-fail=<project>:<times>, \
-palette-search-fail=<project>:<word>";
+palette-search-fail=<project>:<word>, person-bugs=<project>:<person>:<count>, \
+person-delay=<project>:<person>:<millis>, \
+list-filter-refused=<project>:<word>:<message>";
 
 const PRIORITY_CYCLE: [&str; 5] = ["Highest", "High", "Medium", "Low", "Lowest"];
 
@@ -652,6 +654,76 @@ pub fn assignable_people(
         }
         Ok(())
     })
+}
+
+fn account_of(person: &str) -> String {
+    person.to_lowercase().replace(' ', "-")
+}
+
+pub fn person_bugs(fake: &FakeJira, key: &str, person: &str, count: usize) -> Result<(), String> {
+    let account = account_of(person);
+    fake.with_world(|world| {
+        let free: Vec<usize> = world
+            .issues
+            .iter()
+            .enumerate()
+            .filter(|(_, issue)| {
+                issue.project == key
+                    && issue.issue_type == "Bug"
+                    && issue.assignee.is_none()
+                    && issue.status != "Done"
+            })
+            .map(|(at, _)| at)
+            .collect();
+        if count == 0 || free.len() < count {
+            return Err(format!(
+                "scenario person-bugs: {key} holds {} open bugs no one has, and {count} are asked",
+                free.len()
+            ));
+        }
+        world.add_person(&account, person);
+        world.assign_also(key, &account);
+        for nth in 0..count {
+            let at = free[nth * free.len() / count];
+            world.issues[at].assignee = Some(account.clone());
+        }
+        Ok(())
+    })
+}
+
+fn list_setting(fake: &FakeJira, name: &str, arg: Option<&str>) -> Result<(), String> {
+    let shape = match name {
+        "person-bugs" => "<project>:<person>:<count>",
+        "person-delay" => "<project>:<person>:<millis>",
+        _ => "<project>:<word>:<message>",
+    };
+    let parts: Vec<&str> = required(name, arg)?.splitn(3, ':').collect();
+    let [key, value, last] = parts[..] else {
+        return Err(format!("scenario {name} needs {shape}"));
+    };
+    if value.is_empty() || last.is_empty() {
+        return Err(format!("scenario {name} needs {shape}"));
+    }
+    let key = project(fake, name, Some(key))?;
+    if name == "person-bugs" {
+        return person_bugs(fake, key, value, number(name, Some(last))?);
+    }
+    if name == "person-delay" {
+        let millis = last
+            .parse()
+            .map_err(|_| format!("scenario {name} needs {shape}"))?;
+        let account = account_of(value);
+        return fake.with_world(|world| {
+            if !world.people.contains_key(&account) {
+                return Err(format!("scenario {name}: no one is named {value}"));
+            }
+            world.delay_lists_of(&account, millis);
+            Ok(())
+        });
+    }
+    let word = one_word(name, value)?;
+    fake.with_world(|world| world.refuse_list_once(key, &word, last));
+    Ok(())
 }
 
 pub const PHANTOM_EPIC_NUMBER: u32 = 9_099;
@@ -3457,6 +3529,7 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
         "large-picks" => large_picks(fake, required(name, arg)?),
         listed if is_section_setting(listed) => epics_setting(fake, name, arg)?,
         "whole-project" => whole_project(fake, required(name, arg)?),
+        "person-bugs" | "person-delay" | "list-filter-refused" => list_setting(fake, name, arg)?,
         group if is_group_setting(group) => group_setting(fake, name, arg)?,
         "phantom-type" | "filter-failed" | "filter-limited" | "empty-type"
         | "needs-description" => {

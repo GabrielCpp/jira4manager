@@ -954,6 +954,13 @@ struct PaletteFault {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct ListRefusal {
+    project: String,
+    word: String,
+    message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct TextFault {
     project: String,
     section: Option<FakeSection>,
@@ -1075,6 +1082,7 @@ pub struct GroupSearch {
     pub picks: bool,
     pub token: bool,
     pub types: Vec<String>,
+    pub people: Vec<String>,
 }
 
 impl GroupSearch {
@@ -1372,6 +1380,8 @@ pub struct World {
     section_faults: Vec<SectionFault>,
     text_faults: Vec<TextFault>,
     palette_faults: Vec<PaletteFault>,
+    list_refusals: Vec<ListRefusal>,
+    person_delays: Vec<(String, u64)>,
     unreadable_filters: BTreeSet<u32>,
     filter_faults: Vec<FilterFault>,
     people_faults: Vec<PeopleFault>,
@@ -1862,6 +1872,12 @@ impl World {
         if let Some(def) = self.project(project) {
             let key = def.key.clone();
             self.assignable.insert(key, Assignable { accounts, page });
+        }
+    }
+
+    pub fn assign_also(&mut self, project: &str, account: &str) {
+        if let Some(list) = self.assignable.get_mut(project) {
+            list.accounts.push(account.to_owned());
         }
     }
 
@@ -2934,6 +2950,32 @@ impl World {
         });
     }
 
+    pub fn delay_lists_of(&mut self, account: &str, millis: u64) {
+        self.person_delays.push((account.to_owned(), millis));
+    }
+
+    pub fn refuse_list_once(&mut self, project: &str, word: &str, message: &str) {
+        self.list_refusals.push(ListRefusal {
+            project: project.to_owned(),
+            word: word.to_lowercase(),
+            message: message.to_owned(),
+        });
+    }
+
+    fn meet_list_refusal(&mut self, project: &str, query: &Query) -> Result<(), Refusal> {
+        let typed = typed_words(query);
+        let met = self.list_refusals.iter().position(|refusal| {
+            refusal.project.eq_ignore_ascii_case(project) && typed.contains(&refusal.word)
+        });
+        match met {
+            Some(at) => {
+                let refusal = self.list_refusals.remove(at);
+                Err(Refusal::new(400, &refusal.message))
+            }
+            None => Ok(()),
+        }
+    }
+
     fn meet_palette_fault(
         &mut self,
         query: &Query,
@@ -3141,6 +3183,15 @@ impl World {
                 return Some(*millis);
             }
         }
+        if searched.group == FakeGroup::Open {
+            let held = self
+                .person_delays
+                .iter()
+                .find(|(account, _)| searched.people.contains(account));
+            if let Some((_, millis)) = held {
+                return Some(*millis);
+            }
+        }
         if !searched.token && !searched.text && !searched.picks {
             return None;
         }
@@ -3213,6 +3264,9 @@ impl World {
                 .filter(|f| f.field == Field::IssueType && !f.cmp.is_negative())
                 .flat_map(|f| f.values.iter().cloned())
                 .collect(),
+            people: leaves_of(query, Field::Assignee)
+                .flat_map(|f| f.values.iter().cloned())
+                .collect(),
         })
     }
 
@@ -3248,6 +3302,9 @@ impl World {
             && let Some(refusal) = self.filter_refusal(&searched)
         {
             return Err(refusal);
+        }
+        if searched.group == FakeGroup::Open {
+            self.meet_list_refusal(&searched.project, query)?;
         }
         if searched.group == FakeGroup::Candidates {
             self.meet_text_fault(None, Some(&searched.project), query)?;
