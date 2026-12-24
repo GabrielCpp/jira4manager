@@ -2007,23 +2007,31 @@ impl World {
     pub fn labels(&mut self, start_at: Option<u32>, max_results: Option<u32>) -> Outcome {
         self.meet_read_fault(PickerRead::Labels, None)?;
         let (count, page) = self.many_labels.unwrap_or((0, LABEL_PAGE));
-        let invented: Vec<String> = (1..=count).map(|at| format!("label-{at:06}")).collect();
-        let mut found: Vec<&str> = self
+        let mut held: Vec<&str> = self
             .issues
             .iter()
             .flat_map(|issue| issue.labels.iter().map(String::as_str))
-            .chain(invented.iter().map(String::as_str))
             .collect();
-        found.sort_unstable();
-        found.dedup();
+        held.sort_unstable();
+        held.dedup();
+        let total = held.len() + count;
         let start = clamp(start_at, 0, usize::MAX);
         let size = clamp(max_results, LABEL_PAGE, page);
+        let end = start.saturating_add(size);
+        let values: Vec<String> = (start..end.min(total))
+            .map(|at| {
+                held.get(at).map_or_else(
+                    || format!("label-{:06}", at - held.len() + 1),
+                    ToString::to_string,
+                )
+            })
+            .collect();
         ok(json!({
-            "values": paged(&found, start, size),
+            "values": values,
             "startAt": start,
             "maxResults": size,
-            "total": found.len(),
-            "isLast": start.saturating_add(size) >= found.len(),
+            "total": total,
+            "isLast": end >= total,
         }))
     }
 
