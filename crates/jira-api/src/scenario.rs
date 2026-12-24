@@ -25,7 +25,7 @@ board-unreadable=<board>, board-list-fails=<project>, \
 backlog-400=<board>, backlog-fail=<board>, board-filter, kanban-filter, filter-cap, alpha-to-zulu, \
 omega, closed-route=<project>:<from>:<to>, required-pair-screen=<project>, blocked-column=<project>, \
 move-limited=<destination>, move-fail=<destination>, \
-comments=<issue>:<count>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>, \
+comments=<issue>:<count>, comment-mix=<issue>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>, \
 card-move-delay=<issue>:<millis>, card-read-delay=<issue>:<millis>, \
 card-move-refused=<issue>:<status>, card-offer-refused=<issue>:<status>, \
 issue-edit-refused=<issue>:<status>, sprint-move-refused=<issue>:<status>, create-answer-lost, \
@@ -3441,6 +3441,9 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
             with_rich_description(fake, issue(fake, name, arg)?, rich_document());
         }
         "no-description" => with_no_description(fake, issue(fake, name, arg)?),
+        "comment-mix" => {
+            comment_mix(fake, issue(fake, name, arg)?);
+        }
         "duplicate-transitions" => with_duplicate_transitions(fake, issue(fake, name, arg)?),
         "no-transitions" => with_no_transitions(fake, issue(fake, name, arg)?),
         "transition-screen" => match arg {

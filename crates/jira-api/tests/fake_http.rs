@@ -1856,6 +1856,22 @@ async fn a_lost_create_answer_leaves_the_issue_made_and_the_next_create_answered
 }
 
 #[test]
+fn the_comment_mix_scenario_gives_an_issue_comments_whose_authors_left() {
+    let fake = FakeJira::mockup_world();
+    let nameless = |fake: &FakeJira| {
+        fake.with_world(|world| {
+            let comments = &world.issue("CASE-1").unwrap().comments;
+            comments.iter().filter(|one| one.author.is_none()).count()
+        })
+    };
+    let before = nameless(&fake);
+
+    scenario::apply(&fake, "comment-mix=CASE-1").unwrap();
+
+    assert_eq!((before, nameless(&fake)), (0, 1));
+}
+
+#[test]
 fn the_lookup_delay_scenario_names_what_it_needs() {
     let fake = FakeJira::mockup_world();
     for (spec, needle) in [
