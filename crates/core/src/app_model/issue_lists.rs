@@ -7,8 +7,8 @@ use super::{AppModel, Cmd, Msg, PageQuery, Place, timer};
 use crate::copy::{self, ListPlace};
 use crate::jql::ListQuery;
 use crate::snapshot::{
-    Added, FilterBarView, Intent, ListEndView, ListId, PickerTick, RefusedFilterView, TextBoxView,
-    TypePickerView,
+    Added, FilterBarView, Intent, ListEnd, ListEndView, ListId, PickerTick, RefusedFilterView,
+    TextBoxView, TypePickerView,
 };
 use crate::state::filter_run::FilterRun;
 use crate::state::groups::ListKind;
@@ -40,7 +40,7 @@ pub(super) fn refused_view(run: &FilterRun, people_loading: bool) -> Option<Refu
     })
 }
 
-pub(super) fn end_views(lists: &IssueLists) -> Vec<ListEndView> {
+pub(super) fn standing_ends(lists: &IssueLists, reading: bool) -> Vec<ListEndView> {
     lists
         .visible_kinds()
         .into_iter()
@@ -51,6 +51,7 @@ pub(super) fn end_views(lists: &IssueLists) -> Vec<ListEndView> {
                 lists.kept(kind)?,
             )
         })
+        .filter(|view| !reading || !matches!(view.end, ListEnd::PageFailed { .. }))
         .collect()
 }
 

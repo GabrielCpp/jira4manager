@@ -1,4 +1,4 @@
-use super::{ends, keys, kind, land_page, model, opened, row, send, toolbar};
+use super::{ends, keys, kind, land_page, model, opened, row, select, send, server_error, toolbar};
 use crate::app_model::{Cmd, Msg, Opened};
 use crate::copy::{self, ListPlace};
 use crate::snapshot::{Intent, ListEnd, ListId};
@@ -96,4 +96,33 @@ fn a_tick_waits_for_the_pause_and_marks_the_picker_ticked_at_once() {
 
     assert!(toolbar(&model).filters.types.ticked);
     assert!(cmds.iter().all(|cmd| !matches!(cmd, Cmd::ListPage { .. })));
+}
+
+#[test]
+fn a_failed_page_says_nothing_while_the_list_it_belongs_to_is_read_again() {
+    let mut model = model();
+    let asks = model.update(Msg::IssuesOpened {
+        epoch: model.epoch,
+        project: "A".to_owned(),
+        generation: 1,
+        result: Ok(two_types()),
+    });
+    let rows = vec![row("A-1", "To Do")];
+    let asks = land_page(
+        &mut model,
+        &asks,
+        ListKind::Open,
+        Ok((rows, Some("next".to_owned()))),
+    );
+    land_page(&mut model, &asks, ListKind::Open, Err(server_error()));
+    assert!(matches!(
+        ends(&model).pop().unwrap().end,
+        ListEnd::PageFailed { .. }
+    ));
+
+    select(&mut model, "B");
+    select(&mut model, "A");
+
+    assert_eq!(keys(&model), ["A-1"]);
+    assert!(ends(&model).is_empty());
 }

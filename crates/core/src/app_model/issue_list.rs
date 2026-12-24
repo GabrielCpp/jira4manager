@@ -1,7 +1,7 @@
 use jira_api::{IssueRow, JiraError};
 
 use super::board_filters::FilterScope;
-use super::issue_lists::{added_views, end_views, refused_view, type_names, view_count};
+use super::issue_lists::{added_views, refused_view, standing_ends, type_names, view_count};
 use super::pills::epic_summary;
 use super::{AppModel, Cmd, Opened, Place};
 use crate::copy;
@@ -490,7 +490,7 @@ impl AppModel {
             toolbar,
             Shown::Groups {
                 groups: views,
-                ends: end_views(lists),
+                ends: standing_ends(lists, listing.reading),
                 added: added_views(lists),
                 banner,
             },
