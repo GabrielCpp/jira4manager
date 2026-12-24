@@ -28,6 +28,7 @@ move-limited=<destination>, move-fail=<destination>, \
 comments=<issue>:<count>, comment-mix=<issue>, comments-refused=<issue>:<status>, comments-delay=<issue>:<millis>, lookup-delay=<issue>:<millis>, \
 card-move-delay=<issue>:<millis>, card-read-delay=<issue>:<millis>, \
 card-offer-delay=<issue>:<millis>, sprint-move-delay=<issue>:<millis>, \
+issue-field=<issue>:<field>[!], many-labels=<count>:<page>, \
 card-move-refused=<issue>:<status>, card-offer-refused=<issue>:<status>, \
 issue-edit-refused=<issue>:<status>, sprint-move-refused=<issue>:<status>, create-answer-lost, \
 large-project=<project>[:<open>[:<total>[:<progress>[:<recent>]]]], large-picks=<project>, whole-project=<project>, \
@@ -47,7 +48,7 @@ open-page-waits=<project>:<page>:<seconds, text or ->:<times>, open-page-ends=<p
 updated-ago=<issue>:<seconds>, assigned=<issue>:<person>, \
 large-epic=<project>:<summary>:<children>:<done in the first 1000>:<done in all>, \
 phantom-type=<project>:<type>, filter-failed=<project>:<type>, filter-limited=<project>:<type>, \
-empty-type=<project>:<type>, needs-description=<project>:<type>, no-epic-type=<project>, no-standard-type=<project>, issue-field=<issue>:<field>[!], many-labels=<count>:<page>, assignable-people=<project>:<others>:<page>, \
+empty-type=<project>:<type>, needs-description=<project>:<type>, no-epic-type=<project>, no-standard-type=<project>, assignable-people=<project>:<others>:<page>, \
 phantom-person=<project>:<name>, people-page-fail=<project>:<page>, \
 picker-values=<project>, phantom-epic=<project>:<name>, \
 epics-read-fail=<project>:<times>, labels-read-fail=<project>:<times>, \
@@ -3404,6 +3405,8 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
             bare(name, arg)?;
             fake.lose_next(Call::CreateIssue);
         }
+        "issue-field" => issue_field(fake, name, arg)?,
+        "many-labels" => many_labels(fake, name, arg)?,
         "create-people" | "epic-create" | "child-create" | "epic-edit" | "attach" | "remove" => {
             bare(name, arg)?;
             records_of(fake, name);
@@ -3468,8 +3471,6 @@ pub fn apply(fake: &FakeJira, spec: &str) -> Result<(), String> {
             let key = project(fake, name, Some(arg.unwrap_or("OPS")))?;
             with_no_open_issues_in(fake, key);
         }
-        "issue-field" => issue_field(fake, name, arg)?,
-        "many-labels" => many_labels(fake, name, arg)?,
         _ if PROJECT_SETTINGS.contains(&name) => project_setting(fake, name, arg)?,
         "closed-route" | "required-pair-screen" | "blocked-column" => workflows(fake, name, arg)?,
         "rich-description" => {
